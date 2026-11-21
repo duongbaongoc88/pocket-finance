@@ -1,104 +1,516 @@
-import Papa from 'papaparse';
+import Papa from "papaparse";
 
-export const categories = ['Food & drinks','Shopping','Transport','Home & bills','Entertainment','Health','Travel','Education','Other','Salary','Freelance','Gifts'];
-export const expenseCategories = categories.slice(0,9);
-export const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
-export const monthKey = (date = today()) => date.slice(0,7);
-export const emptyLedger = () => ({version:1,currency:'VND',transactions:[],budgets:{}});
-export const money = (value,currency='VND',compact=false) => new Intl.NumberFormat('en-US',{style:'currency',currency,maximumFractionDigits:currency==='VND'?0:2,...(compact ? {notation:'compact',maximumFractionDigits:1} : {})}).format(value);
-export function totals(transactions,month) {
-  const list = transactions.filter(t => t.date.startsWith(month));
-  const income = list.filter(t=>t.type==='income').reduce((a,t)=>a+t.amount,0);
-  const spending = list.filter(t=>t.type==='expense').reduce((a,t)=>a+t.amount,0);
-  return {income,spending,balance:income-spending,rate:income ? Math.round((income-spending)/income*100):0};
+export const categories = [
+  "Food & drinks",
+  "Shopping",
+  "Transport",
+  "Home & bills",
+  "Entertainment",
+  "Health",
+  "Travel",
+  "Education",
+  "Other",
+  "Salary",
+  "Freelance",
+  "Gifts",
+];
+export const expenseCategories = categories.slice(0, 9);
+export const categoryList = (ledger) => ledger.categories || categories;
+export const categoryType = (ledger, name) =>
+  ledger.categoryTypes?.[name] ||
+  (["Salary", "Freelance", "Gifts"].includes(name) ? "income" : "expense");
+export const categoriesForType = (ledger, type) =>
+  categoryList(ledger).filter(
+    (c) => c === "Other" || categoryType(ledger, c) === type,
+  );
+export const budgetCategories = (ledger) =>
+  categoriesForType(ledger, "expense");
+export const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+export const monthKey = (date = today()) => date.slice(0, 7);
+export const emptyLedger = () => ({
+  version: 1,
+  currency: "VND",
+  transactions: [],
+  budgets: {},
+});
+export const money = (value, currency = "VND", compact = false) =>
+  new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+    maximumFractionDigits: currency === "VND" ? 0 : 2,
+    ...(compact ? { notation: "compact", maximumFractionDigits: 1 } : {}),
+  }).format(value);
+export function totals(transactions, month) {
+  const list = transactions.filter((t) => t.date.startsWith(month));
+  const income = list
+    .filter((t) => t.type === "income")
+    .reduce((a, t) => a + t.amount, 0);
+  const spending = list
+    .filter((t) => t.type === "expense")
+    .reduce((a, t) => a + t.amount, 0);
+  return {
+    income,
+    spending,
+    balance: income - spending,
+    rate: income ? Math.round(((income - spending) / income) * 100) : 0,
+  };
 }
-export function byCategory(transactions,month) {
+export function byCategory(transactions, month) {
   const sums = {};
-  for (const t of transactions) if(t.type==='expense' && t.date.startsWith(month)) sums[t.category]=(sums[t.category]||0)+t.amount;
-  return Object.entries(sums).sort((a,b)=>b[1]-a[1]);
+  for (const t of transactions)
+    if (t.type === "expense" && t.date.startsWith(month))
+      sums[t.category] = (sums[t.category] || 0) + t.amount;
+  return Object.entries(sums).sort((a, b) => b[1] - a[1]);
 }
-export function validDate(value,dayFirst=true) {
-  let y,m,d;
-  const s=String(value).trim();
-  let p=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-  if (p) [,y,m,d]=p;
-  else {p=s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/); if(!p)return null; y=p[3];m=p[dayFirst?2:1];d=p[dayFirst?1:2];}
-  y=Number(y);m=Number(m);d=Number(d);
-  const date=new Date(y,m-1,d);
-  if(y<1900 || y>2200 || date.getFullYear()!==y || date.getMonth()!==m-1 || date.getDate()!==d)return null;
-  return `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+export function validDate(value, dayFirst = true) {
+  let y, m, d;
+  const s = String(value).trim();
+  let p = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (p) [, y, m, d] = p;
+  else {
+    p = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);
+    if (!p) return null;
+    y = p[3];
+    m = p[dayFirst ? 2 : 1];
+    d = p[dayFirst ? 1 : 2];
+  }
+  y = Number(y);
+  m = Number(m);
+  d = Number(d);
+  const date = new Date(y, m - 1, d);
+  if (
+    y < 1900 ||
+    y > 2200 ||
+    date.getFullYear() !== y ||
+    date.getMonth() !== m - 1 ||
+    date.getDate() !== d
+  )
+    return null;
+  return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 export function parseAmount(value) {
-  let s=String(value??'').trim();
-  if(!s)return null;
-  const negative=/^\(.*\)$/.test(s);
-  s=s.replace(/[₫$€£¥\s]/g,'').replace(/VND|USD|EUR|GBP/gi,'').replace(/[()]/g,'');
-  if(!/^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(s))return null;
-  const number=Number(s.replaceAll(',',''))*(negative?-1:1);
-  return Number.isFinite(number) && Math.abs(number)<=1e15 ? number:null;
+  let s = String(value ?? "").trim();
+  if (!s) return null;
+  const negative = /^\(.*\)$/.test(s);
+  s = s
+    .replace(/[₫$€£¥\s]/g, "")
+    .replace(/VND|USD|EUR|GBP/gi, "")
+    .replace(/[()]/g, "");
+  if (!/^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(s)) return null;
+  const number = Number(s.replaceAll(",", "")) * (negative ? -1 : 1);
+  return Number.isFinite(number) && Math.abs(number) <= 1e15 ? number : null;
 }
-export function readCSV(text) {
-  const result=Papa.parse(text.replace(/^\uFEFF/,''),{header:true,skipEmptyLines:'greedy',transformHeader:h=>h.trim()});
-  if(result.errors.length)throw new Error(`CSV could not be read: ${result.errors[0].message}`);
-  if(!result.meta.fields?.length || result.meta.fields.length<2)throw new Error('Use a CSV with a header row and at least date, description, and amount (or debit/credit) columns.');
-  if(result.data.length>10000)throw new Error('Import up to 10,000 rows at a time.');
-  return {headers:result.meta.fields,rows:result.data};
+export function parseEntryAmount(value, currency) {
+  const text = String(value ?? "").trim();
+  return parseAmount(
+    currency === "VND" && /^\d{1,3}(?:\.\d{3})+$/.test(text)
+      ? text.replaceAll(".", "")
+      : text,
+  );
+}
+export function readCSV(text, { headerRow } = {}) {
+  text = text.replace(/^\uFEFF/, "");
+  const lines = text.split(/\r?\n/);
+  let start =
+    headerRow === undefined
+      ? lines.findIndex((line) => {
+          const fields =
+            Papa.parse(line, { skipEmptyLines: true }).data[0] || [];
+          return (
+            fields.some((c) => /date|ngày/i.test(c)) &&
+            fields.some((c) => /amount|debit|credit|số tiền/i.test(c))
+          );
+        })
+      : headerRow - 1;
+  if (start < 0) start = 0;
+  if (start >= lines.length)
+    throw new Error("The header row is beyond the end of this file.");
+  const result = Papa.parse(lines.slice(start).join("\n"), {
+    header: true,
+    skipEmptyLines: "greedy",
+    transformHeader: (h) => h.trim(),
+  });
+  if (result.errors.length)
+    throw new Error(
+      "CSV could not be read: " +
+        result.errors[0].message +
+        " Check the header row and encoding.",
+    );
+  if (!result.meta.fields?.length || result.meta.fields.length < 2)
+    throw new Error(
+      "Use a CSV with date, description, and amount (or debit/credit) columns.",
+    );
+  if (result.data.length > 10000)
+    throw new Error("Import up to 10,000 rows at a time.");
+  const currencies = [
+    ...text
+      .slice(0, Math.max(0, lines.slice(0, start).join("\n").length))
+      .matchAll(/(?:currency|loại tiền)\s*[:=,]\s*([A-Z]{3})/gi),
+  ].map((x) => x[1].toUpperCase());
+  return {
+    headers: result.meta.fields,
+    rows: result.data,
+    headerRow: start + 1,
+    currencies,
+  };
+}
+export function decodeCSV(buffer, encoding = "auto") {
+  const bytes = new Uint8Array(buffer);
+  let selected = encoding;
+  if (encoding === "auto")
+    selected =
+      bytes[0] === 255 && bytes[1] === 254
+        ? "utf-16le"
+        : bytes[0] === 254 && bytes[1] === 255
+          ? "utf-16be"
+          : "utf-8";
+  try {
+    const text = new TextDecoder(selected, { fatal: true })
+      .decode(bytes)
+      .normalize("NFC");
+    if (text.includes("\uFFFD")) throw Error();
+    return { text, encoding: selected };
+  } catch {
+    throw new Error(
+      "This file cannot be read as " +
+        selected +
+        ". Choose its encoding (for example Windows-1258) or export a UTF-8 CSV. No data was imported.",
+    );
+  }
 }
 export function guessMapping(headers) {
-  const match=patterns=>headers.find(h=>patterns.some(p=>p.test(h.toLowerCase())))||'';
-  return {date:match([/^date$/,/transaction.?date/,/booking.?date/,/ngày/]),description:match([/description/,/merchant/,/narration/,/details/,/nội dung/]),amount:match([/^amount$/,/transaction.?amount/,/số tiền/]),debit:match([/^debit$/,/withdrawal/]),credit:match([/^credit$/,/deposit/]),type:match([/^type$/]),category:match([/^category$/])};
+  const match = (patterns) =>
+    patterns
+      .map((p) => headers.find((h) => p.test(h.toLowerCase())))
+      .find(Boolean) || "";
+  return {
+    date: match([
+      /^date$/,
+      /transaction.?date/,
+      /booking.?date/,
+      /posting.?date/,
+      /ngày/,
+    ]),
+    description: match([
+      /description/,
+      /merchant/,
+      /narration/,
+      /details/,
+      /nội dung/,
+    ]),
+    amount: match([/^amount$/, /transaction.?amount/, /số tiền/]),
+    debit: match([/^debit$/, /withdrawal/]),
+    credit: match([/^credit$/, /deposit/]),
+    type: match([/^type$/]),
+    category: match([/^category$/]),
+    currency: match([/^currency$/, /loại tiền/]),
+    reference: match([/^reference$/, /transaction.?id/, /reference.?number/]),
+  };
 }
-export function mapRows(rows,mapping,{dayFirst=true,positiveExpenses=false}={}) {
-  const valid=[],invalid=[];
-  for(const [index,row] of rows.entries()) {
-    const date=validDate(row[mapping.date],dayFirst);
-    const description=String(row[mapping.description]??'').trim().slice(0,120);
-    let amount,type;
-    if(mapping.amount) {
-      amount=parseAmount(row[mapping.amount]);
-      const rawType=String(row[mapping.type]||'').trim().toLowerCase();
-      if(rawType && !['income','expense','credit','debit'].includes(rawType)){invalid.push({row:index+2,reason:'Type must be income, expense, credit, or debit'});continue;}
-      type=['income','credit'].includes(rawType)?'income':['expense','debit'].includes(rawType)?'expense':(amount<0 || positiveExpenses?'expense':'income');
+export function mapRows(
+  rows,
+  mapping,
+  {
+    dayFirst = true,
+    positiveExpenses = false,
+    categoryNames = categories,
+    categoryMapping = {},
+    currency,
+    headerRow = 1,
+  } = {},
+) {
+  const valid = [],
+    invalid = [];
+  for (const [index, row] of rows.entries()) {
+    const date = validDate(row[mapping.date], dayFirst);
+    const description = String(row[mapping.description] ?? "")
+      .trim()
+      .slice(0, 120);
+    let amount, type;
+    if (mapping.amount) {
+      amount = parseEntryAmount(row[mapping.amount], currency);
+      let rawType = String(row[mapping.type] || "")
+        .trim()
+        .toLowerCase();
+      if (/(?:^|[_ -])credit(?:$|[_ -])/.test(rawType)) rawType = "credit";
+      else if (/(?:^|[_ -])debit(?:$|[_ -])/.test(rawType)) rawType = "debit";
+      if (
+        rawType &&
+        !["income", "expense", "credit", "debit"].includes(rawType)
+      ) {
+        invalid.push({
+          row: index + headerRow + 1,
+          reason: "Type must be income, expense, credit, or debit",
+        });
+        continue;
+      }
+      type = ["income", "credit"].includes(rawType)
+        ? "income"
+        : ["expense", "debit"].includes(rawType)
+          ? "expense"
+          : amount < 0 || positiveExpenses
+            ? "expense"
+            : "income";
     } else {
-      const debit=parseAmount(row[mapping.debit]),credit=parseAmount(row[mapping.credit]);
-      if(debit && credit){invalid.push({row:index+2,reason:'Both debit and credit contain an amount'});continue;}
-      amount=debit || credit; type=debit?'expense':'income';
+      const debit = parseEntryAmount(row[mapping.debit], currency),
+        credit = parseEntryAmount(row[mapping.credit], currency);
+      if (
+        (String(row[mapping.debit] || "").trim() && debit === null) ||
+        (String(row[mapping.credit] || "").trim() && credit === null)
+      ) {
+        invalid.push({
+          row: index + headerRow + 1,
+          reason: "Invalid debit or credit amount",
+        });
+        continue;
+      }
+      if (debit && credit) {
+        invalid.push({
+          row: index + headerRow + 1,
+          reason: "Both debit and credit contain an amount",
+        });
+        continue;
+      }
+      amount = debit || credit;
+      type = debit ? "expense" : "income";
     }
-    if(!date || !description || amount===null || !amount || !Number.isFinite(amount)){invalid.push({row:index+2,reason:!date?'Invalid date':!description?'Missing description':'Invalid or zero amount'});continue;}
-    const rawCategory=String(row[mapping.category]??'').trim();
-    const category=categories.find(c=>c.toLowerCase()===rawCategory.toLowerCase())||(type==='income'?'Salary':'Other');
-    valid.push({id:crypto.randomUUID(),date,description,type,amount:Math.abs(amount),category,note:''});
+    if (
+      !date ||
+      !description ||
+      amount === null ||
+      !amount ||
+      !Number.isFinite(amount)
+    ) {
+      invalid.push({
+        row: index + headerRow + 1,
+        reason: !date
+          ? "Invalid date"
+          : !description
+            ? "Missing description"
+            : "Invalid or zero amount",
+      });
+      continue;
+    }
+    if (currency === "VND" && !Number.isInteger(amount)) {
+      invalid.push({
+        row: index + headerRow + 1,
+        reason: "VND amounts must be whole đồng",
+      });
+      continue;
+    }
+    const rawCategory = String(row[mapping.category] ?? "").trim();
+    const category =
+      categoryNames.find(
+        (c) =>
+          c === categoryMapping[rawCategory] ||
+          c.toLowerCase() === rawCategory.toLowerCase(),
+      ) ||
+      (type === "income" && categoryNames.includes("Salary")
+        ? "Salary"
+        : "Other");
+    valid.push({
+      id: crypto.randomUUID(),
+      date,
+      description,
+      type,
+      amount: Math.abs(amount),
+      category,
+      note: "",
+      importRow: index + headerRow + 1,
+      ...(mapping.reference && row[mapping.reference]
+        ? { reference: String(row[mapping.reference]).trim().slice(0, 200) }
+        : {}),
+    });
   }
-  return {valid,invalid};
+  return { valid, invalid };
 }
-export const fingerprint=t=>JSON.stringify([t.date,t.description.toLowerCase().trim(),t.amount,t.type]);
-export function deduplicate(incoming,existing) {
-  const seen=new Set(existing.map(fingerprint));let skipped=0;
-  const added=incoming.filter(t=>{const key=fingerprint(t);if(seen.has(key)){skipped++;return false;}seen.add(key);return true;});
-  return {added,skipped};
+export const fingerprint = (t) =>
+  t.reference
+    ? JSON.stringify(["ref", t.reference, t.date, t.amount, t.type])
+    : JSON.stringify([
+        t.date,
+        t.description.toLowerCase().trim(),
+        t.amount,
+        t.type,
+      ]);
+export function deduplicate(incoming, existing) {
+  const seen = new Set(existing.map(fingerprint));
+  let skipped = 0;
+  const duplicates = [];
+  const added = incoming.filter((t) => {
+    const key = fingerprint(t);
+    if (seen.has(key)) {
+      skipped++;
+      duplicates.push(t);
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+  return { added, skipped, duplicates };
 }
 export function validateLedger(value) {
-  if(!value || value.version!==1 || !['VND','USD','EUR','GBP'].includes(value.currency) || !Array.isArray(value.transactions) || value.transactions.length>50000 || !value.budgets || typeof value.budgets!=='object' || Array.isArray(value.budgets))throw new Error('This is not a valid Pocket backup.');
-  const ids=new Set();
-  const transactions=value.transactions.map(t=>{
-    if(!t || typeof t.id!=='string' || ids.has(t.id) || !validDate(t.date) || !['income','expense'].includes(t.type) || typeof t.amount!=='number' || !Number.isFinite(t.amount) || t.amount<=0 || t.amount>1e15 || typeof t.description!=='string' || !t.description.trim() || t.description.length>120 || !categories.includes(t.category) || (t.note!==undefined && (typeof t.note!=='string' || t.note.length>500)))throw new Error('The backup contains an invalid transaction.');
-    ids.add(t.id);return {id:t.id,date:t.date,type:t.type,amount:t.amount,description:t.description,category:t.category,note:t.note||''};
-  });
-  const budgets={};
-  for(const [key,budget] of Object.entries(value.budgets)) {
-    if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(key) || !budget || typeof budget!=='object' || Array.isArray(budget))throw new Error('The backup contains an invalid budget month.');
-    budgets[key]={};
-    for(const [category,amount] of Object.entries(budget)){if(!expenseCategories.includes(category) || typeof amount!=='number' || !Number.isFinite(amount) || amount<0 || amount>1e15)throw new Error('The backup contains an invalid budget.');budgets[key][category]=amount;}
+  if (
+    !value ||
+    value.version !== 1 ||
+    !["VND", "USD", "EUR", "GBP"].includes(value.currency) ||
+    !Array.isArray(value.transactions) ||
+    value.transactions.length > 50000 ||
+    !value.budgets ||
+    typeof value.budgets !== "object" ||
+    Array.isArray(value.budgets)
+  )
+    throw new Error("This is not a valid Pocket backup.");
+  const names =
+    value.categories === undefined ? [...categories] : value.categories;
+  if (
+    !Array.isArray(names) ||
+    names.length > 100 ||
+    !names.includes("Other") ||
+    names.some(
+      (c) =>
+        typeof c !== "string" ||
+        !c.trim() ||
+        c !== c.trim() ||
+        c.length > 40 ||
+        Object.hasOwn(Object.prototype, c),
+    ) ||
+    new Set(names.map((c) => c.toLowerCase())).size !== names.length
+  )
+    throw new Error("The backup contains invalid categories.");
+  const ids = new Set();
+  const categoryTypes = {};
+  for (const [name, type] of Object.entries(value.categoryTypes || {})) {
+    if (!names.includes(name) || !["income", "expense"].includes(type))
+      throw new Error("The backup contains invalid category types.");
+    categoryTypes[name] = type;
   }
-  return {version:1,currency:value.currency,transactions,budgets};
+  const transactions = value.transactions.map((t) => {
+    if (
+      !t ||
+      typeof t.id !== "string" ||
+      ids.has(t.id) ||
+      validDate(t.date) !== t.date ||
+      !["income", "expense"].includes(t.type) ||
+      typeof t.amount !== "number" ||
+      !Number.isFinite(t.amount) ||
+      t.amount <= 0 ||
+      t.amount > 1e15 ||
+      typeof t.description !== "string" ||
+      !t.description.trim() ||
+      t.description.length > 120 ||
+      !names.includes(t.category) ||
+      (t.reference !== undefined &&
+        (typeof t.reference !== "string" || t.reference.length > 200)) ||
+      (t.note !== undefined &&
+        (typeof t.note !== "string" || t.note.length > 500))
+    )
+      throw new Error("The backup contains an invalid transaction.");
+    ids.add(t.id);
+    return {
+      id: t.id,
+      date: t.date,
+      type: t.type,
+      amount: t.amount,
+      description: t.description,
+      category: t.category,
+      note: t.note || "",
+      ...(t.reference ? { reference: t.reference } : {}),
+    };
+  });
+  const budgets = {};
+  for (const [key, budget] of Object.entries(value.budgets)) {
+    if (
+      !/^\d{4}-(0[1-9]|1[0-2])$/.test(key) ||
+      !budget ||
+      typeof budget !== "object" ||
+      Array.isArray(budget)
+    )
+      throw new Error("The backup contains an invalid budget month.");
+    budgets[key] = {};
+    for (const [category, amount] of Object.entries(budget)) {
+      if (
+        !names.includes(category) ||
+        typeof amount !== "number" ||
+        !Number.isFinite(amount) ||
+        amount < 0 ||
+        amount > 1e15
+      )
+        throw new Error("The backup contains an invalid budget.");
+      budgets[key][category] = amount;
+    }
+  }
+  return {
+    version: 1,
+    currency: value.currency,
+    transactions,
+    budgets,
+    ...(value.categories ? { categories: [...names] } : {}),
+    ...(value.categoryTypes ? { categoryTypes } : {}),
+  };
 }
 export function demoLedger() {
-  const month=monthKey();
-  const samples=[['01','Monthly salary','income',32000000,'Salary'],['02','Apartment rent','expense',8000000,'Home & bills'],['03','Grocery run','expense',865000,'Food & drinks'],['04','Grab ride','expense',85000,'Transport'],['05','Sunday coffee','expense',65000,'Food & drinks'],['06','Uniqlo essentials','expense',1299000,'Shopping'],['08','Internet & electricity','expense',1250000,'Home & bills'],['10','Dinner with friends','expense',420000,'Food & drinks'],['12','Freelance project','income',6500000,'Freelance'],['13','Bookshop visit','expense',285000,'Education'],['15','Weekly groceries','expense',740000,'Food & drinks'],['16','Cinema night','expense',240000,'Entertainment'],['18','Gym membership','expense',600000,'Health'],['19','Lunch at the office','expense',95000,'Food & drinks'],['20','Grab ride','expense',72000,'Transport'],['21','Weekend coffee','expense',78000,'Food & drinks']];
-  const maxDay=Number(today().slice(-2));
-  const transactions=samples.filter(([day])=>Number(day)<=maxDay).map(([day,description,type,amount,category])=>({id:crypto.randomUUID(),date:`${month}-${day}`,description,type,amount,category,note:''}));
-  return {version:1,currency:'VND',transactions,budgets:{[month]:{'Food & drinks':4000000,'Shopping':2000000,'Transport':800000,'Home & bills':10000000,'Entertainment':1000000,'Health':1000000}}};
+  const month = monthKey();
+  const samples = [
+    ["01", "Monthly salary", "income", 32000000, "Salary"],
+    ["02", "Apartment rent", "expense", 8000000, "Home & bills"],
+    ["03", "Grocery run", "expense", 865000, "Food & drinks"],
+    ["04", "Grab ride", "expense", 85000, "Transport"],
+    ["05", "Sunday coffee", "expense", 65000, "Food & drinks"],
+    ["06", "Uniqlo essentials", "expense", 1299000, "Shopping"],
+    ["08", "Internet & electricity", "expense", 1250000, "Home & bills"],
+    ["10", "Dinner with friends", "expense", 420000, "Food & drinks"],
+    ["12", "Freelance project", "income", 6500000, "Freelance"],
+    ["13", "Bookshop visit", "expense", 285000, "Education"],
+    ["15", "Weekly groceries", "expense", 740000, "Food & drinks"],
+    ["16", "Cinema night", "expense", 240000, "Entertainment"],
+    ["18", "Gym membership", "expense", 600000, "Health"],
+    ["19", "Lunch at the office", "expense", 95000, "Food & drinks"],
+    ["20", "Grab ride", "expense", 72000, "Transport"],
+    ["21", "Weekend coffee", "expense", 78000, "Food & drinks"],
+  ];
+  const maxDay = Number(today().slice(-2));
+  const transactions = samples
+    .filter(([day]) => Number(day) <= maxDay)
+    .map(([day, description, type, amount, category]) => ({
+      id: crypto.randomUUID(),
+      date: `${month}-${day}`,
+      description,
+      type,
+      amount,
+      category,
+      note: "",
+    }));
+  return {
+    version: 1,
+    currency: "VND",
+    transactions,
+    budgets: {
+      [month]: {
+        "Food & drinks": 4000000,
+        Shopping: 2000000,
+        Transport: 800000,
+        "Home & bills": 10000000,
+        Entertainment: 1000000,
+        Health: 1000000,
+      },
+    },
+  };
 }
 export function toCSV(transactions) {
-  return Papa.unparse(transactions.map(t=>({date:t.date,description:t.description,amount:(t.type==='expense'?-1:1)*t.amount,type:t.type,category:t.category,note:t.note})),{escapeFormulae:true});
+  return Papa.unparse(
+    transactions.map((t) => ({
+      date: t.date,
+      description: t.description,
+      amount: (t.type === "expense" ? -1 : 1) * t.amount,
+      type: t.type,
+      category: t.category,
+      note: t.note,
+      reference: t.reference || "",
+    })),
+    { escapeFormulae: true },
+  );
 }

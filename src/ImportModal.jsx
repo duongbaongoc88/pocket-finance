@@ -1,0 +1,516 @@
+import React, { useState, useRef } from "react";
+import { Upload, FileSpreadsheet, Check } from "lucide-react";
+import {
+  decodeCSV,
+  readCSV,
+  guessMapping,
+  mapRows,
+  deduplicate,
+  money,
+} from "./finance.mjs";
+import { importCurrencies, dateWarnings } from "./csv.mjs";
+
+export default function CSVImportModal({
+  currency,
+  existing,
+  onImport,
+  onClose,
+  categoryNames,
+  Modal,
+}) {
+  const [source, setSource] = useState(null),
+    [mapping, setMapping] = useState({}),
+    [error, setError] = useState(""),
+    [encoding, setEncoding] = useState("auto"),
+    [headerRow, setHeaderRow] = useState(""),
+    [dateOrder, setDateOrder] = useState(""),
+    [positiveExpenses, setPositiveExpenses] = useState(false),
+    [skipDuplicates, setSkipDuplicates] = useState(true),
+    [included, setIncluded] = useState([]),
+    [categoryMapping, setCategoryMapping] = useState({}),
+    [confirmed, setConfirmed] = useState(false),
+    [skipInvalid, setSkipInvalid] = useState(false),
+    [previewPage, setPreviewPage] = useState(0);
+  const file = useRef(null),
+    loadVersion = useRef(0);
+  const fieldsReady =
+    mapping.date &&
+    mapping.description &&
+    (mapping.amount || mapping.debit || mapping.credit);
+  const dates = dateWarnings(source, mapping),
+    ready = fieldsReady && (!dates.needsOrder || dateOrder);
+  const detected = importCurrencies(source, mapping),
+    mismatched = detected.filter((c) => c !== currency);
+  const result =
+    source && ready
+      ? mapRows(source.rows, mapping, {
+          dayFirst: dateOrder !== "month",
+          positiveExpenses,
+          categoryNames,
+          categoryMapping,
+          currency,
+          headerRow: source.headerRow,
+        })
+      : { valid: [], invalid: [] };
+  const dedup = deduplicate(result.valid, existing),
+    duplicateRows = new Set(dedup.duplicates.map((t) => t.importRow));
+  const incoming = result.valid.filter(
+    (t) =>
+      !skipDuplicates ||
+      !duplicateRows.has(t.importRow) ||
+      included.includes(t.importRow),
+  );
+  const unknown =
+    source && mapping.category
+      ? [
+          ...new Set(
+            source.rows
+              .map((row) => String(row[mapping.category] || "").trim())
+              .filter(
+                (name) =>
+                  name &&
+                  !categoryNames.some(
+                    (c) => c.toLowerCase() === name.toLowerCase(),
+                  ),
+              ),
+          ),
+        ]
+      : [];
+  const unmapped = unknown.filter((name) => !categoryMapping[name]);
+  const canImport =
+    incoming.length &&
+    confirmed &&
+    !mismatched.length &&
+    !unmapped.length &&
+    (!result.invalid.length || skipInvalid);
+  const income = incoming
+      .filter((t) => t.type === "income")
+      .reduce((a, t) => a + t.amount, 0),
+    expenses = incoming
+      .filter((t) => t.type === "expense")
+      .reduce((a, t) => a + t.amount, 0);
+  async function load(
+    selected = file.current,
+    newEncoding = encoding,
+    newHeader = headerRow,
+  ) {
+    if (!selected) return;
+    file.current = selected;
+    const version = ++loadVersion.current;
+    setError("");
+    setSource(null);
+    setConfirmed(false);
+    setSkipInvalid(false);
+    setIncluded([]);
+    setCategoryMapping({});
+    setPreviewPage(0);
+    try {
+      if (selected.size > 5 * 1024 * 1024)
+        throw Error("Choose a CSV smaller than 5 MB.");
+      const decoded = decodeCSV(await selected.arrayBuffer(), newEncoding),
+        parsed = readCSV(
+          decoded.text,
+          newHeader ? { headerRow: Number(newHeader) } : {},
+        );
+      if (version !== loadVersion.current) return;
+      setSource({ ...parsed, name: selected.name, encoding: decoded.encoding });
+      setMapping(guessMapping(parsed.headers));
+    } catch (e) {
+      if (version === loadVersion.current) setError(e.message);
+    }
+  }
+  function preset(value) {
+    if (value === "vn") {
+      setDateOrder("day");
+    } else if (value === "us") {
+      setDateOrder("month");
+    } else setDateOrder("");
+  }
+  return (
+    <Modal
+      title="Bring your transactions along"
+      onClose={onClose}
+      wide
+      dirty={!!source}
+    >
+      <p className="modal-description">
+        Import into your {currency} ledger. No currency conversion is performed.
+        Your file stays in this browser.
+      </p>
+      <div className="form-grid import-file-options">
+        <label className="field">
+          File encoding
+          <select
+            value={encoding}
+            onChange={(e) => {
+              setEncoding(e.target.value);
+              load(file.current, e.target.value);
+            }}
+          >
+            <option value="auto">Auto: UTF-8 or Unicode BOM</option>
+            <option value="utf-8">UTF-8</option>
+            <option value="utf-16le">UTF-16 LE</option>
+            <option value="utf-16be">UTF-16 BE</option>
+            <option value="windows-1258">Vietnamese Windows-1258</option>
+          </select>
+        </label>
+        <label className="field">
+          Header row
+          <input
+            type="number"
+            min="1"
+            max="1000"
+            placeholder="Detect automatically"
+            value={headerRow}
+            onChange={(e) => setHeaderRow(e.target.value)}
+            onBlur={() => load()}
+          />
+        </label>
+      </div>
+      {!source ? (
+        <label className="upload-zone">
+          <Upload size={28} />
+          <strong>Choose a CSV file</strong>
+          <p>Up to 5 MB · 10,000 rows</p>
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            onChange={(e) => {
+              setDateOrder("");
+              load(e.target.files[0]);
+            }}
+          />
+        </label>
+      ) : (
+        <>
+          <div className="selected-file">
+            <FileSpreadsheet size={24} />
+            <div>
+              <strong>{source.name}</strong>
+              <span>
+                {source.rows.length} {source.rows.length === 1 ? "row" : "rows"}{" "}
+                · header row {source.headerRow} · {source.encoding}
+              </span>
+            </div>
+            <button
+              className="text-button"
+              onClick={() => {
+                setSource(null);
+                file.current = null;
+                setConfirmed(false);
+              }}
+            >
+              Change
+            </button>
+          </div>
+          <div className="form-grid">
+            {[
+              ["date", "Date *"],
+              ["description", "Description *"],
+              ["amount", "Signed amount"],
+              ["debit", "Debit / money out"],
+              ["credit", "Credit / money in"],
+              ["type", "Type (optional)"],
+              ["category", "Category (optional)"],
+              ["currency", "Statement currency column"],
+              ["reference", "Bank reference / transaction ID"],
+            ].map(([key, label]) => (
+              <label className="field" key={key}>
+                {label}
+                <select
+                  value={mapping[key] || ""}
+                  onChange={(e) => {
+                    setMapping({ ...mapping, [key]: e.target.value });
+                    setConfirmed(false);
+                    setSkipInvalid(false);
+                    setPreviewPage(0);
+                  }}
+                >
+                  <option value="">Not used</option>
+                  {source.headers.map((h) => (
+                    <option key={h}>{h}</option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+          <p className="helper">
+            A signed amount column takes priority over debit/credit columns.
+            Bank reference is used for duplicate checks when supplied. Without a
+            reference, matching date, description, amount and type are only
+            possible duplicates.
+          </p>
+          <div className="form-grid">
+            <label className="field">
+              Bank format preset
+              <select defaultValue="" onChange={(e) => preset(e.target.value)}>
+                <option value="">Choose manually</option>
+                <option value="vn">Vietnamese bank · day-first</option>
+                <option value="us">US bank · month-first</option>
+              </select>
+            </label>
+            <label className="field">
+              Date order
+              <select
+                value={dateOrder}
+                onChange={(e) => {
+                  setDateOrder(e.target.value);
+                  setConfirmed(false);
+                  setSkipInvalid(false);
+                }}
+              >
+                <option value="">ISO dates only / choose an order</option>
+                <option value="day">Day-first · DD/MM/YYYY</option>
+                <option value="month">Month-first · MM/DD/YYYY</option>
+              </select>
+            </label>
+          </div>
+          {dates.ambiguous > 0 && (
+            <div className="alert">
+              {dates.ambiguous} dates could be read two ways. Choose the
+              statement’s date order and check the preview before importing.
+            </div>
+          )}
+          {currency === "VND" && (
+            <p className="helper">
+              VND supports 1.234.567 or 1,234,567 for thousands; amounts must be
+              whole đồng. Other currencies use dot decimals and comma thousands.
+            </p>
+          )}
+          <div className="import-options">
+            <label>
+              <input
+                type="checkbox"
+                checked={positiveExpenses}
+                onChange={(e) => setPositiveExpenses(e.target.checked)}
+              />
+              Treat positive amounts as expenses (unless type is supplied)
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={skipDuplicates}
+                onChange={(e) => setSkipDuplicates(e.target.checked)}
+              />
+              Skip possible duplicates (review or include rows below)
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={confirmed}
+                disabled={!!mismatched.length}
+                onChange={(e) => setConfirmed(e.target.checked)}
+              />
+              I confirm these amounts are {currency}; no conversion is needed.
+            </label>
+          </div>
+          {!!detected.length && (
+            <p className="helper">
+              Detected statement currencies: {detected.join(", ")}.
+            </p>
+          )}
+          {!!mismatched.length && (
+            <div className="alert error" role="alert">
+              Import blocked: {mismatched.join(", ")} does not match this{" "}
+              {currency} ledger. Use a separate ledger/browser profile for that
+              currency; changing the display currency will not convert existing
+              entries.
+            </div>
+          )}
+          {!fieldsReady && (
+            <div className="alert error">
+              Missing required columns: map date, description, and amount (or
+              debit/credit). If your file has no such columns, choose another
+              file.
+            </div>
+          )}
+          {fieldsReady && dates.needsOrder && !dateOrder && (
+            <div className="alert error">
+              Choose day-first or month-first dates before previewing.
+            </div>
+          )}
+          {!!unknown.length && (
+            <div className="category-mapping">
+              <h3>Map statement categories</h3>
+              <p className="helper">
+                These names are not in your ledger. Choose where each belongs
+                before importing; custom categories can be added in Settings.
+              </p>
+              {unknown.map((name) => (
+                <label className="field" key={name}>
+                  {name}
+                  <select
+                    aria-label={"Map category " + name}
+                    value={categoryMapping[name] || ""}
+                    onChange={(e) =>
+                      setCategoryMapping({
+                        ...categoryMapping,
+                        [name]: e.target.value,
+                      })
+                    }
+                  >
+                    <option value="">Choose a category</option>
+                    {categoryNames.map((c) => (
+                      <option key={c}>{c}</option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
+          )}
+          {!mapping.category && (
+            <p className="helper">
+              No category column selected: expenses use Other; income uses
+              Salary (or Other if unavailable).
+            </p>
+          )}
+          {!!result.invalid.length && (
+            <div className="alert error">
+              <strong>{result.invalid.length} rows cannot be imported.</strong>
+              <ul>
+                {result.invalid.slice(0, 15).map((r) => (
+                  <li key={r.row}>
+                    Row {r.row}: {r.reason}
+                  </li>
+                ))}
+              </ul>
+              {result.invalid.length > 15 && (
+                <p>
+                  Review your file for the remaining{" "}
+                  {result.invalid.length - 15} invalid rows.
+                </p>
+              )}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={skipInvalid}
+                  onChange={(e) => setSkipInvalid(e.target.checked)}
+                />
+                Skip these invalid rows and import only the valid rows.
+              </label>
+            </div>
+          )}
+          {!!result.valid.length && (
+            <>
+              <h3 className="preview-heading">
+                Review rows {previewPage * 50 + 1}–
+                {Math.min((previewPage + 1) * 50, result.valid.length)} of{" "}
+                {result.valid.length}
+              </h3>
+              <div className="import-preview">
+                {result.valid
+                  .slice(previewPage * 50, (previewPage + 1) * 50)
+                  .map((t) => {
+                    const skipped =
+                      skipDuplicates &&
+                      duplicateRows.has(t.importRow) &&
+                      !included.includes(t.importRow);
+                    return (
+                      <div
+                        key={t.importRow}
+                        className={skipped ? "skipped-row" : ""}
+                      >
+                        <span>
+                          Row {t.importRow}
+                          <br />
+                          {t.date}
+                        </span>
+                        <div>
+                          <strong>{t.description}</strong>
+                          <small>
+                            {t.category}
+                            {t.reference ? " · Ref " + t.reference : ""}
+                          </small>
+                          {duplicateRows.has(t.importRow) && skipDuplicates && (
+                            <label>
+                              <input
+                                type="checkbox"
+                                checked={included.includes(t.importRow)}
+                                onChange={(e) =>
+                                  setIncluded(
+                                    e.target.checked
+                                      ? [...included, t.importRow]
+                                      : included.filter(
+                                          (r) => r !== t.importRow,
+                                        ),
+                                  )
+                                }
+                              />
+                              {skipped
+                                ? "Skipped: possible duplicate — include"
+                                : "Included by choice"}
+                            </label>
+                          )}
+                        </div>
+                        <span>
+                          {t.type === "expense" ? "−" : "+"}
+                          {money(t.amount, currency)}
+                        </span>
+                      </div>
+                    );
+                  })}
+              </div>
+              {result.valid.length > 50 && (
+                <div className="preview-pagination">
+                  <button
+                    className="secondary"
+                    disabled={!previewPage}
+                    onClick={() => setPreviewPage(previewPage - 1)}
+                  >
+                    Previous rows
+                  </button>
+                  <button
+                    className="secondary"
+                    disabled={(previewPage + 1) * 50 >= result.valid.length}
+                    onClick={() => setPreviewPage(previewPage + 1)}
+                  >
+                    Next rows
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+      {error && (
+        <div className="alert error" role="alert">
+          {error}
+        </div>
+      )}
+      <div className="modal-actions import-actions">
+        <div className="import-totals" aria-live="polite">
+          <strong>
+            {incoming.length} ready ·{" "}
+            {skipDuplicates ? result.valid.length - incoming.length : 0} skipped
+          </strong>
+          <span>
+            Money in {money(income, currency)} · Money out{" "}
+            {money(expenses, currency)}
+          </span>
+          {!confirmed && source && (
+            <span>Confirm the statement currency to continue.</span>
+          )}
+        </div>
+        <button
+          className="secondary"
+          onClick={() =>
+            document
+              .querySelector("dialog .modal-heading .icon-button")
+              ?.click()
+          }
+        >
+          Cancel
+        </button>
+        <button
+          className="primary"
+          disabled={!canImport}
+          onClick={() => onImport(incoming.map(({ importRow, ...t }) => t))}
+        >
+          <Check size={16} />
+          Import {incoming.length || ""}{" "}
+          {incoming.length === 1 ? "transaction" : "transactions"}
+        </button>
+      </div>
+    </Modal>
+  );
+}

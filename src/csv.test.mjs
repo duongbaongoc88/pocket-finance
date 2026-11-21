@@ -1,0 +1,89 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  readCSV,
+  decodeCSV,
+  guessMapping,
+  mapRows,
+  deduplicate,
+  validateLedger,
+  emptyLedger,
+} from "./finance.mjs";
+import { importCurrencies, dateWarnings } from "./csv.mjs";
+test("US statement currency and ambiguous dates are explicit, not silently assumed", () => {
+  const source = readCSV(
+    'Date,Description,Amount,Currency\n11/04/2026,Café,"($1,234.56)",USD\n11/14/2026,Pay,2500,USD',
+  );
+  const map = guessMapping(source.headers);
+  assert.deepEqual(importCurrencies(source, map), ["USD"]);
+  assert.deepEqual(dateWarnings(source, map), {
+    needsOrder: true,
+    ambiguous: 1,
+  });
+  const parsed = mapRows(source.rows, map, {
+    dayFirst: false,
+    currency: "USD",
+  });
+  assert.equal(parsed.valid[0].date, "2026-11-04");
+  assert.equal(parsed.valid[0].amount, 1234.56);
+  assert.equal(parsed.invalid.length, 0);
+});
+test("bank preambles, dot-grouped VND and Chase column priorities are handled", () => {
+  const source = readCSV(
+    "TRANSACTION STATEMENT\nAccount,0001\n\nTransaction Date,Description,Debit,Credit,Currency\n03/11/2026,Coffee,85.000,,VND\n13/11/2026,Salary,,12.500.000,VND",
+  );
+  assert.equal(source.headerRow, 4);
+  const parsed = mapRows(source.rows, guessMapping(source.headers), {
+    dayFirst: true,
+    currency: "VND",
+    headerRow: source.headerRow,
+  });
+  assert.equal(parsed.valid[0].amount, 85000);
+  assert.equal(parsed.valid[1].amount, 12500000);
+  const chase = readCSV(
+    "Details,Posting Date,Description,Amount,Type\nDEBIT,11/03/2026,Groceries,-12.34,DEBIT_CARD\nCREDIT,11/13/2026,Pay,2500,ACH_CREDIT",
+  );
+  const mapping = guessMapping(chase.headers);
+  assert.equal(mapping.date, "Posting Date");
+  assert.equal(mapping.description, "Description");
+  assert.equal(
+    mapRows(chase.rows, mapping, { dayFirst: false, currency: "USD" }).valid
+      .length,
+    2,
+  );
+});
+test("bank references distinguish real repeat purchases and survive backups", () => {
+  const source = readCSV(
+    "Date,Description,Amount,Reference,Category\n2026-11-05,Metro,-2.75,A01,Food\n2026-11-05,Metro,-2.75,A01,Food\n2026-11-05,Metro,-2.75,B01,Food",
+  );
+  const parsed = mapRows(source.rows, guessMapping(source.headers), {
+    currency: "USD",
+    categoryMapping: { Food: "Food & drinks" },
+  });
+  const result = deduplicate(parsed.valid, []);
+  assert.equal(result.added.length, 2);
+  assert.equal(result.duplicates[0].importRow, 3);
+  assert.equal(parsed.valid[0].category, "Food & drinks");
+  assert.equal(
+    validateLedger({ ...emptyLedger(), transactions: result.added })
+      .transactions[1].reference,
+    "B01",
+  );
+});
+test("unsupported decoding never imports replacement characters; Unicode BOMs and chosen Windows encoding work", () => {
+  assert.throws(
+    () => decodeCSV(Uint8Array.from([0x43, 0x61, 0x66, 0xe9])),
+    /encoding|UTF/,
+  );
+  assert.equal(
+    decodeCSV(Uint8Array.from([0x43, 0x61, 0x66, 0xe9]), "windows-1258").text,
+    "Café",
+  );
+  const text = "Date,Description,Amount\n2026-11-01,Café,-100";
+  const bytes = new Uint8Array(2 + text.length * 2);
+  bytes.set([255, 254]);
+  const view = new DataView(bytes.buffer);
+  for (let i = 0; i < text.length; i++)
+    view.setUint16(2 + i * 2, text.charCodeAt(i), true);
+  assert.equal(decodeCSV(bytes).text, text);
+});

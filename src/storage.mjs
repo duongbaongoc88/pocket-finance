@@ -1,0 +1,232 @@
+import {
+  categories,
+  emptyLedger,
+  demoLedger,
+  validateLedger,
+  categoryList,
+} from "./finance.mjs";
+export const STORAGE = "pocket-finance-v1";
+const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+export function readState(raw) {
+  if (!raw)
+    return { mode: "demo", personal: emptyLedger(), demo: demoLedger() };
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+    if (!["demo", "personal"].includes(parsed.mode)) throw Error();
+    return {
+      mode: parsed.mode,
+      personal: validateLedger(parsed.personal),
+      demo: validateLedger(parsed.demo),
+    };
+  } catch {
+    const personal = salvageLedger(parsed?.personal),
+      demo = salvageLedger(parsed?.demo);
+    return {
+      mode: ["demo", "personal"].includes(parsed?.mode)
+        ? parsed.mode
+        : "personal",
+      personal: personal.ledger,
+      demo: demo.ledger,
+      recovery: {
+        raw,
+        skipped: personal.skipped + demo.skipped,
+        message:
+          "Some saved data could not be read. Valid records are shown read-only. The original is untouched. Export the original data before using the recovered ledger, or restore a valid backup.",
+      },
+    };
+  }
+}
+function salvageLedger(value) {
+  const rawNames = Array.isArray(value?.categories)
+    ? [
+        ...new Set(
+          value.categories.filter(
+            (c) =>
+              typeof c === "string" &&
+              c.trim() === c &&
+              c.length > 0 &&
+              c.length <= 40,
+          ),
+        ),
+      ].slice(0, 100)
+    : [...categories];
+  const names = [...new Map(rawNames.map((c) => [c.toLowerCase(), c])).values()]
+    .filter(
+      (c) => c.toLowerCase() !== "other" && !Object.hasOwn(Object.prototype, c),
+    )
+    .slice(0, 99);
+  names.push("Other");
+  const ledger = {
+    ...emptyLedger(),
+    currency: ["VND", "USD", "EUR", "GBP"].includes(value?.currency)
+      ? value.currency
+      : "VND",
+    categories: names,
+    categoryTypes: Object.fromEntries(
+      Object.entries(value?.categoryTypes || {}).filter(
+        ([c, type]) =>
+          names.includes(c) && ["income", "expense"].includes(type),
+      ),
+    ),
+  };
+  let skipped = 0;
+  const ids = new Set();
+  for (const t of Array.isArray(value?.transactions)
+    ? value.transactions
+    : []) {
+    try {
+      const record = validateLedger({ ...ledger, transactions: [t] })
+        .transactions[0];
+      if (ids.has(record.id)) throw Error();
+      ids.add(record.id);
+      ledger.transactions.push(record);
+    } catch {
+      skipped++;
+    }
+  }
+  for (const [month, budgets] of Object.entries(
+    value?.budgets && typeof value.budgets === "object" ? value.budgets : {},
+  )) {
+    for (const [category, amount] of Object.entries(
+      budgets && typeof budgets === "object" ? budgets : {},
+    )) {
+      try {
+        validateLedger({
+          ...ledger,
+          transactions: [],
+          budgets: { [month]: { [category]: amount } },
+        });
+        ledger.budgets[month] ||= {};
+        ledger.budgets[month][category] = amount;
+      } catch {
+        skipped++;
+      }
+    }
+  }
+  return { ledger, skipped };
+}
+function conflict() {
+  throw new Error(
+    "This item changed in another tab. Close and reopen it to review the latest version before saving.",
+  );
+}
+function mergeValue(base, next, latest) {
+  if (equal(base, next)) return latest;
+  if (!equal(base, latest) && !equal(next, latest)) conflict();
+  return next;
+}
+function mergeLedger(base, next, latest) {
+  const records = new Map(latest.transactions.map((t) => [t.id, t]));
+  const before = new Map(base.transactions.map((t) => [t.id, t]));
+  const after = new Map(next.transactions.map((t) => [t.id, t]));
+  for (const id of new Set([...before.keys(), ...after.keys()])) {
+    const old = before.get(id),
+      wanted = after.get(id),
+      current = records.get(id);
+    if (equal(old, wanted)) continue;
+    if (!equal(current, old) && !equal(current, wanted)) conflict();
+    if (wanted) records.set(id, wanted);
+    else records.delete(id);
+  }
+  const budgets = structuredClone(latest.budgets);
+  for (const month of new Set([
+    ...Object.keys(base.budgets),
+    ...Object.keys(next.budgets),
+  ])) {
+    for (const category of new Set([
+      ...Object.keys(base.budgets[month] || {}),
+      ...Object.keys(next.budgets[month] || {}),
+    ])) {
+      const amount = mergeValue(
+        base.budgets[month]?.[category],
+        next.budgets[month]?.[category],
+        latest.budgets[month]?.[category],
+      );
+      if (amount === undefined) {
+        if (budgets[month]) delete budgets[month][category];
+      } else {
+        budgets[month] ||= {};
+        budgets[month][category] = amount;
+      }
+    }
+  }
+  const baseNames = categoryList(base),
+    nextNames = categoryList(next),
+    latestNames = categoryList(latest);
+  const names = [
+    ...new Set([
+      ...latestNames.filter(
+        (c) => !baseNames.includes(c) || nextNames.includes(c),
+      ),
+      ...nextNames.filter((c) => !baseNames.includes(c)),
+    ]),
+  ];
+  const categoryTypes = {};
+  for (const name of names) {
+    const type = mergeValue(
+      base.categoryTypes?.[name],
+      next.categoryTypes?.[name],
+      latest.categoryTypes?.[name],
+    );
+    if (type) categoryTypes[name] = type;
+  }
+  return validateLedger({
+    version: 1,
+    currency: mergeValue(base.currency, next.currency, latest.currency),
+    transactions: [...records.values()],
+    budgets,
+    categories: names,
+    categoryTypes,
+  });
+}
+export function mergeState(base, next, latest, { replaceMode } = {}) {
+  if (base.recovery || latest.recovery)
+    throw new Error(
+      "Saving is locked to protect unreadable data. Export the original or restore a backup first.",
+    );
+  const result = { mode: next.mode };
+  for (const mode of ["personal", "demo"]) {
+    if (replaceMode === mode) {
+      if (!equal(base[mode], latest[mode])) conflict();
+      result[mode] = next[mode];
+    } else result[mode] = mergeLedger(base[mode], next[mode], latest[mode]);
+  }
+  return result;
+}
+export async function withStorageLock(write) {
+  if (globalThis.navigator?.locks)
+    return navigator.locks.request(STORAGE, write);
+  if (!globalThis.indexedDB)
+    throw new Error(
+      "Saving is locked: your browser cannot safely coordinate storage. Use an up-to-date browser with storage enabled.",
+    );
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("pocket-finance-write-lock", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("locks");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result,
+        tx = db.transaction("locks", "readwrite");
+      let result, error;
+      tx.oncomplete = () => {
+        db.close();
+        resolve(result);
+      };
+      tx.onabort = () => {
+        db.close();
+        reject(
+          error || tx.error || new Error("Could not lock browser storage."),
+        );
+      };
+      tx.objectStore("locks").get(STORAGE).onsuccess = () => {
+        try {
+          result = write();
+        } catch (e) {
+          error = e;
+          tx.abort();
+        }
+      };
+    };
+  });
+}

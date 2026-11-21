@@ -1,93 +1,2044 @@
-import React, {useState,useEffect,useRef} from 'react';
-import {createRoot} from 'react-dom/client';
-import {ArrowDownLeft,ArrowUpRight,ArrowRight,Plus,ChevronLeft,ChevronRight,ChevronDown,LayoutDashboard,ArrowLeftRight,ChartNoAxesCombined,Settings,Upload,Download,Search,X,Wallet,Utensils,ShoppingBag,Car,House,Clapperboard,Heart,Plane,GraduationCap,Ellipsis,Briefcase,Laptop,Gift,Trash2,Pencil,ShieldCheck,Check,FileSpreadsheet,ExternalLink,Inbox,Target,TrendingUp,CircleHelp} from 'lucide-react';
-import {categories,expenseCategories,today,monthKey,emptyLedger,demoLedger,money,totals,byCategory,readCSV,guessMapping,mapRows,deduplicate,toCSV,validateLedger} from './finance.mjs';
-import './style.css';
+import React, { useState, useEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  ArrowRight,
+  Plus,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  LayoutDashboard,
+  ArrowLeftRight,
+  ChartNoAxesCombined,
+  Settings,
+  Upload,
+  Download,
+  Search,
+  X,
+  Wallet,
+  Utensils,
+  ShoppingBag,
+  Car,
+  House,
+  Clapperboard,
+  Heart,
+  Plane,
+  GraduationCap,
+  Ellipsis,
+  Briefcase,
+  Laptop,
+  Gift,
+  Trash2,
+  Pencil,
+  ShieldCheck,
+  Check,
+  FileSpreadsheet,
+  ExternalLink,
+  Inbox,
+  Target,
+  TrendingUp,
+  CircleHelp,
+} from "lucide-react";
+import {
+  categories,
+  expenseCategories,
+  today,
+  monthKey,
+  emptyLedger,
+  demoLedger,
+  money,
+  totals,
+  byCategory,
+  readCSV,
+  guessMapping,
+  mapRows,
+  deduplicate,
+  toCSV,
+  validateLedger,
+  categoryList,
+  budgetCategories,
+  validDate,
+  categoriesForType,
+  parseEntryAmount,
+} from "./finance.mjs";
+import { addCategory, changeCategory } from "./categories.mjs";
+import { STORAGE, readState, mergeState, withStorageLock } from "./storage.mjs";
+import CSVImportModal from "./ImportModal.jsx";
+import "./style.css";
 
-const STORAGE='pocket-finance-v1';
-const categoryIcons={'Food & drinks':Utensils,Shopping:ShoppingBag,Transport:Car,'Home & bills':House,Entertainment:Clapperboard,Health:Heart,Travel:Plane,Education:GraduationCap,Other:Ellipsis,Salary:Briefcase,Freelance:Laptop,Gifts:Gift};
-const navItems=[['overview','Overview',LayoutDashboard],['transactions','Transactions',ArrowLeftRight],['budgets','Budgets',ChartNoAxesCombined],['settings','Settings',Settings]];
-function initialState(){
-  try {const raw=localStorage.getItem(STORAGE);if(raw){const s=JSON.parse(raw);if(!['demo','personal'].includes(s.mode))throw Error();return {mode:s.mode,personal:validateLedger(s.personal),demo:validateLedger(s.demo)};}}
-  catch{return {mode:'personal',personal:emptyLedger(),demo:demoLedger(),error:'Saved data could not be read. Export or restore a backup before making changes if you had data here.'};}
-  return {mode:'demo',personal:emptyLedger(),demo:demoLedger()};
+const categoryIcons = {
+  "Food & drinks": Utensils,
+  Shopping: ShoppingBag,
+  Transport: Car,
+  "Home & bills": House,
+  Entertainment: Clapperboard,
+  Health: Heart,
+  Travel: Plane,
+  Education: GraduationCap,
+  Other: Ellipsis,
+  Salary: Briefcase,
+  Freelance: Laptop,
+  Gifts: Gift,
+};
+const navItems = [
+  ["overview", "Overview", LayoutDashboard],
+  ["transactions", "Transactions", ArrowLeftRight],
+  ["budgets", "Budgets", ChartNoAxesCombined],
+  ["settings", "Settings", Settings],
+];
+function initialState() {
+  try {
+    return readState(localStorage.getItem(STORAGE));
+  } catch {
+    return {
+      mode: "personal",
+      personal: emptyLedger(),
+      demo: demoLedger(),
+      recovery: {
+        raw: null,
+        message:
+          "Browser storage is unavailable. Saving is locked. Enable browser storage before continuing.",
+      },
+    };
+  }
 }
-function App(){
-  const [store,setStore]=useState(initialState),[page,setPage]=useState('overview'),[month,setMonth]=useState(monthKey()),[modal,setModal]=useState(null),[notice,setNotice]=useState(null),[search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[categoryFilter,setCategoryFilter]=useState('all');
-  const ledger=store[store.mode],demo=store.mode==='demo',stats=totals(ledger.transactions,month),spending=byCategory(ledger.transactions,month),budget=ledger.budgets[month]||{},budgetTotal=Object.values(budget).reduce((a,b)=>a+b,0);
-  const fmt=(n,compact=false)=>money(n,ledger.currency,compact);
-  const sorted=ledger.transactions.filter(t=>t.date.startsWith(month)).sort((a,b)=>b.date.localeCompare(a.date));
-  const monthName=new Date(month+'-01T12:00:00').toLocaleDateString('en-US',{month:'long',year:'numeric'});
-  useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(null),5500);return()=>clearTimeout(t)},[notice]);
-  function notify(text,error=false){setNotice({text,error});}
-  function persist(next){try{localStorage.setItem(STORAGE,JSON.stringify(next));setStore(next);return true;}catch{notify('Could not save. Your browser storage may be full or disabled. Export a backup before leaving.',true);return false;}}
-  function update(next,message){if(persist({...store,[store.mode]:next,error:undefined})){if(message)notify(message);return true;}return false;}
-  function switchMode(mode){if(persist({...store,mode,error:undefined})){setPage('overview');setMonth(monthKey());setModal(null);notify(mode==='personal'?'Your personal ledger is ready. Add your first transaction.':'You’re exploring sample data. Your personal ledger is unchanged.');}}
-  function shiftMonth(n){const d=new Date(month+'-01T12:00:00');d.setMonth(d.getMonth()+n);setMonth(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`);}
-  function saveTransaction(t){const exists=ledger.transactions.some(x=>x.id===t.id);if(update({...ledger,transactions:exists?ledger.transactions.map(x=>x.id===t.id?t:x):[...ledger.transactions,t]},exists?'Transaction updated':'Transaction added')){setMonth(t.date.slice(0,7));setModal(null);}}
-  function removeTransaction(id){if(update({...ledger,transactions:ledger.transactions.filter(t=>t.id!==id)},'Transaction deleted'))setModal(null);}
-  function download(content,name,type){const url=URL.createObjectURL(new Blob([content],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-  function exportCSV(){if(!ledger.transactions.length){notify('Add a transaction before exporting.',true);return;}download(toCSV(ledger.transactions),`pocket-transactions-${today()}.csv`,'text/csv;charset=utf-8');notify('All transactions exported');}
-  function backup(){download(JSON.stringify(ledger,null,2),`pocket-${demo?'demo':'backup'}-${today()}.json`,'application/json');notify('Backup downloaded');}
-  async function restore(file){if(!file)return;try{if(file.size>10*1024*1024)throw Error('Choose a backup smaller than 10 MB.');const data=validateLedger(JSON.parse(await file.text()));setModal({type:'restore',data});}catch(e){notify(e.message==='Unexpected end of JSON input'?'The backup file is incomplete.':e.message,true);}}
-  const jumpTransactions=()=>{setPage('transactions');setFilter('all');setSearch('');setCategoryFilter('all');};
-  return <div className="app-shell">
-    <aside className="sidebar">
-      <a className="brand" href="#" onClick={e=>{e.preventDefault();setPage('overview')}}><img src="/icon.svg" alt=""/><span>pocket<span className="brand-dot">.</span></span></a>
-      <div className="workspace"><div className="avatar">N</div><div><strong>My personal space</strong><span>One step closer to clarity</span></div></div>
-      <p className="nav-label">YOUR MONEY</p>
-      <nav aria-label="Main navigation">{navItems.map(([key,label,Icon])=><button key={key} className={`nav-item ${page===key?'active':''}`} onClick={()=>setPage(key)} aria-current={page===key?'page':undefined}><Icon size={19}/><span>{label}</span>{key==='overview'&&<span className="nav-dot"/>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="privacy-icon"><ShieldCheck size={23}/></div><strong>Just you and your money.</strong><p>Your ledger stays in this browser. No bank login. No tracking.</p><button className="text-button" onClick={()=>setPage('settings')}>About your data <ArrowRight size={14}/></button></div>
-      <a className="request-link" href="https://app.devin.ai/sessions/bb90dbab161c44979174aff5aac91707" target="_blank" rel="noreferrer">Request changes <ExternalLink size={12}/></a>
-    </aside>
-    <div className="main-area">
-      <header className="topbar"><div className="breadcrumb">My workspace <span>/</span><strong>{navItems.find(x=>x[0]===page)?.[1]}</strong></div><div className="topbar-right"><span className="local-tag"><span/> Saved on this device</span><button className="profile" title="Open settings" aria-label="Open settings" onClick={()=>setPage('settings')}>N</button></div></header>
-      <main>
-        {store.error&&<div className="alert error" role="alert">{store.error}</div>}
-        {demo&&<div className="demo-banner"><span><span className="demo-badge">DEMO</span> A little inspiration. You’re exploring sample data.</span><button onClick={()=>switchMode('personal')}>Start my own ledger <ArrowRight size={15}/></button></div>}
-        <div className="page-heading"><div><div className="eyebrow">YOUR MONEY, A LITTLE CLEARER</div><h1>{page==='overview'?'The bigger picture.':page==='transactions'?'Every little detail.':page==='budgets'?'Make room for what matters.':'Make yourself at home.'}</h1><p>{page==='overview'?'A simple look at where you are and where your money goes.':page==='transactions'?'Your income and spending, all in one place.':page==='budgets'?'A little intention today. More possibilities tomorrow.':'Your preferences, your data, your peace of mind.'}</p></div><div className="heading-actions">{page!=='settings'&&<button className="primary" onClick={()=>setModal({type:'transaction'})}><Plus size={17}/> Add transaction</button>}</div></div>
-        {page!=='settings'&&<div className="period-row"><div className="month-picker"><button aria-label="Previous month" onClick={()=>shiftMonth(-1)}><ChevronLeft size={17}/></button><label className="month-label">{monthName}<input aria-label="Select month" type="month" value={month} onChange={e=>{if(e.target.value)setMonth(e.target.value)}}/></label><button aria-label="Next month" onClick={()=>shiftMonth(1)}><ChevronRight size={17}/></button></div><div className="period-note"><span className="live-dot"/> {month===monthKey()?'This month so far':'Monthly overview'}</div></div>}
-        {page==='overview'&&<>
-          <section className="stats-grid" aria-label="Monthly summary"><div className="stat-card balance-card"><div className="stat-top"><span>Left this month</span><Wallet size={19}/></div><div className="stat-value">{fmt(stats.balance)}</div><div className="stat-foot">Income minus expenses <ArrowUpRight size={15}/></div></div><Stat label="Money in" value={fmt(stats.income)} icon={ArrowDownLeft} tone="green" foot={`${sorted.filter(t=>t.type==='income').length} income transactions`}/><Stat label="Money out" value={fmt(stats.spending)} icon={ArrowUpRight} tone="orange" foot={`${sorted.filter(t=>t.type==='expense').length} expense transactions`}/><Stat label="Savings rate" value={stats.income?`${stats.rate}%`:'—'} icon={TrendingUp} tone="blue" foot={stats.income?'Of this month’s income':'Add income to see your rate'}/></section>
-          <div className="overview-grid"><section className="panel cashflow-panel"><div className="panel-heading"><div><h2>Money in, money out</h2><p>Your monthly rhythm, at a glance.</p></div><div className="chart-legend"><span><i className="in"/>Income</span><span><i className="out"/>Expenses</span></div></div><Cashflow transactions={sorted} month={month} fmt={fmt}/><div className="chart-bottom"><span><span className="tiny-icon"><TrendingUp size={14}/></span>{stats.balance>=0?'You’re spending less than you earn.':'Your spending is ahead of your income.'}</span><strong>{stats.income?`${stats.rate}% kept`:'Keep tracking'}</strong></div></section>
-          <section className="panel breakdown-panel"><div className="panel-heading"><div><h2>Where it went</h2><p>The things your money made happen.</p></div><span className="round-icon"><ChartNoAxesCombined size={17}/></span></div><Donut spending={spending} total={stats.spending} fmt={fmt}/><div className="category-legend">{spending.slice(0,3).map(([name,value],i)=><button key={name} onClick={()=>{jumpTransactions();setCategoryFilter(name)}}><i className={`cat-dot c${i}`}/><span>{name}</span><strong>{Math.round(value/stats.spending*100)}%</strong></button>)}{spending.length>3&&<div><i className="cat-dot c3"/><span>Everything else</span><strong>{Math.round(spending.slice(3).reduce((s,[,v])=>s+v,0)/stats.spending*100)}%</strong></div>}</div></section>
-          <section className="panel recent-panel"><div className="panel-heading"><div><h2>Recent transactions</h2><p>A few of your latest comings and goings.</p></div><button className="text-button" onClick={jumpTransactions}>View all <ArrowRight size={15}/></button></div><TransactionList list={sorted.slice(0,5)} fmt={fmt} onEdit={t=>setModal({type:'transaction',transaction:t})}/></section>
-          <section className="panel budget-panel"><div className="panel-heading"><div><h2>A plan for your spending</h2><p>Small limits. A little more freedom.</p></div></div>{Object.keys(budget).length?<div className="budget-preview">{Object.entries(budget).slice(0,3).map(([category,limit])=><BudgetMeter key={category} category={category} limit={limit} spent={spending.find(x=>x[0]===category)?.[1]||0} fmt={fmt}/>)}</div>:<div className="small-empty"><Target size={28}/><p>Give your money a little direction.</p></div>}<button className="wide-secondary" onClick={()=>setPage('budgets')}>{Object.keys(budget).length?'See your budgets':'Create a budget'}<ArrowRight size={15}/></button></section></div>
-          <div className="bottom-note"><ShieldCheck size={15}/> A private space for your everyday money. Stored on this browser, not on a server.</div>
-        </>}
-        {page==='transactions'&&<section className="panel all-transactions"><div className="transactions-toolbar"><div className="search-field"><Search size={17}/><input aria-label="Search transactions" placeholder="Search transactions…" value={search} onChange={e=>setSearch(e.target.value)}/></div><select aria-label="Filter transaction type" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All types</option><option value="expense">Expenses</option><option value="income">Income</option></select><select aria-label="Filter category" value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)}><option value="all">All categories</option>{categories.map(c=><option key={c}>{c}</option>)}</select><div className="toolbar-spacer"/><button className="secondary" onClick={()=>setModal({type:'import'})}><Upload size={16}/> Import CSV</button><button className="secondary icon-on-mobile" onClick={exportCSV}><Download size={16}/><span>Export all</span></button></div><TransactionList list={sorted.filter(t=>(filter==='all'||t.type===filter)&&(categoryFilter==='all'||t.category===categoryFilter)&&`${t.description} ${t.category} ${t.note}`.toLowerCase().includes(search.toLowerCase()))} fmt={fmt} onEdit={t=>setModal({type:'transaction',transaction:t})} full/><div className="table-footer">Showing {monthName}. CSV exports include all months.</div></section>}
-        {page==='budgets'&&<><section className="budget-summary"><div><span>Total planned</span><strong>{fmt(budgetTotal)}</strong></div><div><span>Total expenses</span><strong>{fmt(stats.spending)}</strong></div><div><span>Within budgeted categories</span><strong>{fmt(Object.keys(budget).reduce((s,c)=>s+(spending.find(x=>x[0]===c)?.[1]||0),0))}</strong></div><button className="secondary" onClick={()=>setModal({type:'budget'})}><Pencil size={16}/> Edit budgets</button></section><div className="budget-cards">{expenseCategories.map(category=><section className="panel budget-category" key={category}><div className="budget-category-top"><CategoryIcon category={category}/><button className="icon-button" aria-label={`Edit ${category} budget`} onClick={()=>setModal({type:'budget',category})}><Pencil size={15}/></button></div><BudgetMeter category={category} limit={budget[category]||0} spent={spending.find(x=>x[0]===category)?.[1]||0} fmt={fmt}/></section>)}</div><p className="helper">Budgets apply to {monthName} only. Every expense counts toward spending, even without a category budget.</p></>}
-        {page==='settings'&&<div className="settings-grid"><section className="panel settings-panel"><div className="section-icon"><Settings size={22}/></div><h2>A ledger that feels like yours</h2><p>Choose how your amounts appear.</p><label className="field">Currency<select value={ledger.currency} onChange={e=>update({...ledger,currency:e.target.value},'Currency updated')}><option value="VND">VND — Vietnamese đồng</option><option value="USD">USD — US dollar</option><option value="EUR">EUR — Euro</option><option value="GBP">GBP — British pound</option></select></label><p className="helper">A single currency per ledger. Changing this changes the label, not the amounts; there is no currency conversion.</p><hr/><h3>{demo?'Ready for your own numbers?':'A little inspiration?'}</h3><p>{demo?'Start an empty personal ledger, separate from the demo.':'Explore the sample ledger. Your own data stays untouched.'}</p><button className="secondary" onClick={()=>switchMode(demo?'personal':'demo')}>{demo?'Start my own ledger':'Explore demo data'} <ArrowRight size={16}/></button></section><section className="panel settings-panel"><div className="section-icon"><ShieldCheck size={22}/></div><h2>Your data belongs to you</h2><p>Everything is saved in this browser on this device. There is no account, bank connection, or cloud sync. Clearing browser data removes your ledger.</p><div className="setting-action"><div><strong>Back up your ledger</strong><span>All transactions, budgets, and preferences.</span></div><button className="secondary" onClick={backup}><Download size={16}/> Backup</button></div><div className="setting-action"><div><strong>Restore a backup</strong><span>Replace this ledger with a Pocket JSON backup.</span></div><label className="secondary file-button"><Upload size={16}/> Restore<input type="file" accept=".json,application/json" onChange={e=>{restore(e.target.files[0]);e.target.value=''}}/></label></div><div className="setting-action"><div><strong>Take your transactions with you</strong><span>A CSV for spreadsheets or another app.</span></div><button className="secondary" onClick={exportCSV}><FileSpreadsheet size={16}/> CSV</button></div><div className="danger-zone"><strong>Clear {demo?'demo':'personal'} ledger</strong><p>Removes all transactions and budgets in this ledger.</p><button className="danger-button" onClick={()=>setModal({type:'clear'})}><Trash2 size={15}/> Clear ledger</button></div></section><div className="settings-tip"><CircleHelp size={20}/><p>Using another phone or browser? Download a backup here, then restore it there to move your ledger.</p></div></div>}
-      </main><footer className="page-footer"><span>pocket. <span>A little clarity goes a long way.</span></span><span>Made for your everyday.</span></footer>
+const DialogFocus = React.createContext(null);
+function App() {
+  const [store, setStore] = useState(initialState),
+    [page, setPage] = useState("overview"),
+    [month, setMonth] = useState(monthKey()),
+    [modal, setModalState] = useState(null),
+    [notice, setNotice] = useState(null),
+    [search, setSearch] = useState(""),
+    [filter, setFilter] = useState("all"),
+    [categoryFilter, setCategoryFilter] = useState("all"),
+    [recoveryExported, setRecoveryExported] = useState(false);
+  const ledger = store[store.mode],
+    demo = store.mode === "demo",
+    stats = totals(ledger.transactions, month),
+    spending = byCategory(ledger.transactions, month),
+    budget = ledger.budgets[month] || {},
+    budgetTotal = Object.values(budget).reduce((a, b) => a + b, 0);
+  const categoryNames = categoryList(ledger),
+    expenseNames = budgetCategories(ledger);
+  const observedRaw = useRef(undefined);
+  const storeRef = useRef(store);
+  const modalFocus = useRef(null);
+  function setModal(next) {
+    if (next && !modal) modalFocus.current = document.activeElement;
+    setModalState(next);
+  }
+  storeRef.current = store;
+  const fmt = (n, compact = false) => money(n, ledger.currency, compact);
+  const sorted = ledger.transactions
+    .filter((t) => t.date.startsWith(month))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const monthName = new Date(month + "-01T12:00:00").toLocaleDateString(
+    "en-US",
+    { month: "long", year: "numeric" },
+  );
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), notice.action ? 15000 : 5500);
+    return () => clearTimeout(t);
+  }, [notice]);
+  useEffect(() => {
+    const sync = (event) => {
+      if (
+        event?.type === "storage" &&
+        event.key !== STORAGE &&
+        event.key !== null
+      )
+        return;
+      try {
+        const raw = localStorage.getItem(STORAGE);
+        if (raw === observedRaw.current) return;
+        observedRaw.current = raw;
+        const incoming = readState(raw);
+        setStore((current) => ({ ...incoming, mode: current.mode }));
+        setRecoveryExported(false);
+      } catch {}
+    };
+    try {
+      observedRaw.current = localStorage.getItem(STORAGE);
+    } catch {}
+    window.addEventListener("storage", sync);
+    window.addEventListener("focus", sync);
+    return () => {
+      window.removeEventListener("storage", sync);
+      window.removeEventListener("focus", sync);
+    };
+  }, []);
+  function notify(text, error = false, action = null) {
+    setNotice({ text, error, action });
+  }
+  async function persist(next, options = {}) {
+    const base = options.baseOverride || store;
+    try {
+      const write = () => {
+        const raw = localStorage.getItem(STORAGE);
+        const latest = raw
+          ? readState(raw)
+          : observedRaw.current === null
+            ? base
+            : { mode: base.mode, personal: emptyLedger(), demo: emptyLedger() };
+        let merged;
+        if (options.recoverRaw !== undefined) {
+          if (raw !== options.recoverRaw)
+            throw new Error(
+              "Saved data changed in another tab. Review the latest data before recovering.",
+            );
+          merged = {
+            mode: next.mode,
+            personal: validateLedger(next.personal),
+            demo: validateLedger(next.demo),
+          };
+        } else {
+          if (latest.recovery) {
+            setStore({ ...latest, mode: base.mode });
+            throw new Error(
+              "Saving is locked to protect unreadable data. Export the original or restore a valid backup first.",
+            );
+          }
+          merged = mergeState(base, next, latest, options);
+        }
+        const serialized = JSON.stringify(merged);
+        localStorage.setItem(STORAGE, serialized);
+        observedRaw.current = serialized;
+        setStore(merged);
+      };
+      await withStorageLock(write);
+      return true;
+    } catch (e) {
+      notify(
+        e instanceof DOMException
+          ? "Could not save. Browser storage may be full or disabled. Export a backup before leaving."
+          : e.message,
+        true,
+      );
+      return false;
+    }
+  }
+  async function update(next, message, options = {}) {
+    if (await persist({ ...store, [store.mode]: next }, options)) {
+      if (message) notify(message);
+      return true;
+    }
+    return false;
+  }
+  async function switchMode(mode) {
+    if (await persist({ ...store, mode })) {
+      setPage("overview");
+      setMonth(monthKey());
+      setModal(null);
+      notify(
+        mode === "personal"
+          ? "Your personal ledger is ready. Add your first transaction."
+          : "You’re exploring sample data. Your personal ledger is unchanged.",
+      );
+    }
+  }
+  function shiftMonth(n) {
+    const d = new Date(month + "-01T12:00:00");
+    d.setMonth(d.getMonth() + n);
+    setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+  }
+  async function saveTransaction(t, original, { another = false } = {}) {
+    if (
+      original &&
+      JSON.stringify(ledger.transactions.find((x) => x.id === t.id)) !==
+        JSON.stringify(original)
+    ) {
+      notify(
+        "This transaction changed or was deleted in another tab. Reopen it before saving.",
+        true,
+      );
+      return;
+    }
+    const exists = ledger.transactions.some((x) => x.id === t.id);
+    if (
+      await update(
+        {
+          ...ledger,
+          transactions: exists
+            ? ledger.transactions.map((x) => (x.id === t.id ? t : x))
+            : [...ledger.transactions, t],
+        },
+        exists ? "Transaction updated" : "Transaction added",
+      )
+    ) {
+      setMonth(t.date.slice(0, 7));
+      if (!another) setModal(null);
+      return true;
+    }
+  }
+  async function removeTransaction(id, original) {
+    const deleted = ledger.transactions.find((t) => t.id === id);
+    if (original && JSON.stringify(deleted) !== JSON.stringify(original)) {
+      notify(
+        "This transaction changed in another tab. Reopen it before deleting.",
+        true,
+      );
+      return;
+    }
+    const mode = store.mode;
+    if (
+      await update(
+        {
+          ...ledger,
+          transactions: ledger.transactions.filter((t) => t.id !== id),
+        },
+        null,
+      )
+    ) {
+      setModal(null);
+      notify("Transaction deleted", false, {
+        label: "Undo",
+        run: async () => {
+          const current = storeRef.current;
+          const target = current[mode];
+          if (!target.transactions.some((t) => t.id === deleted.id)) {
+            if (
+              await persist(
+                {
+                  ...current,
+                  [mode]: {
+                    ...target,
+                    transactions: [...target.transactions, deleted],
+                  },
+                },
+                { baseOverride: current },
+              )
+            )
+              notify("Transaction restored");
+          }
+        },
+      });
+    }
+  }
+  function exportOriginal() {
+    if (store.recovery?.raw !== null) {
+      download(
+        store.recovery.raw,
+        `pocket-original-${today()}.json`,
+        "application/json",
+      );
+      setRecoveryExported(true);
+      notify(
+        "Original data downloaded. You can now choose to use the recovered ledger.",
+      );
+    }
+  }
+  async function acceptRecovery() {
+    if (
+      recoveryExported &&
+      (await persist(store, { recoverRaw: store.recovery.raw }))
+    ) {
+      setRecoveryExported(false);
+      notify(
+        "Recovered ledger saved. Keep the original download for any skipped records.",
+      );
+    }
+  }
+  function download(content, name, type) {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  function exportCSV() {
+    if (!ledger.transactions.length) {
+      notify("Add a transaction before exporting.", true);
+      return;
+    }
+    download(
+      toCSV(ledger.transactions),
+      `pocket-transactions-${today()}.csv`,
+      "text/csv;charset=utf-8",
+    );
+    notify("All transactions exported");
+  }
+  function backup() {
+    download(
+      JSON.stringify(ledger, null, 2),
+      `pocket-${demo ? "demo" : "backup"}-${today()}.json`,
+      "application/json",
+    );
+    notify("Backup downloaded");
+  }
+  async function restore(file) {
+    if (!file) return;
+    try {
+      if (file.size > 10 * 1024 * 1024)
+        throw Error("Choose a backup smaller than 10 MB.");
+      const data = validateLedger(JSON.parse(await file.text()));
+      setModal({ type: "restore", data, original: store });
+    } catch (e) {
+      notify(
+        e.message === "Unexpected end of JSON input"
+          ? "The backup file is incomplete."
+          : e.message,
+        true,
+      );
+    }
+  }
+  const jumpTransactions = () => {
+    setPage("transactions");
+    setFilter("all");
+    setSearch("");
+    setCategoryFilter("all");
+  };
+  return (
+    <DialogFocus.Provider value={modalFocus}>
+      <div className="app-shell">
+        <aside className="sidebar">
+          <a
+            className="brand"
+            href="#"
+            onClick={(e) => {
+              e.preventDefault();
+              setPage("overview");
+            }}
+          >
+            <img src="/icon.svg" alt="" />
+            <span>
+              pocket<span className="brand-dot">.</span>
+            </span>
+          </a>
+          <div className="workspace">
+            <div className="avatar">N</div>
+            <div>
+              <strong>My personal space</strong>
+              <span>One step closer to clarity</span>
+            </div>
+          </div>
+          <p className="nav-label">YOUR MONEY</p>
+          <nav aria-label="Main navigation">
+            {navItems.map(([key, label, Icon]) => (
+              <button
+                key={key}
+                className={`nav-item ${page === key ? "active" : ""}`}
+                onClick={() => setPage(key)}
+                aria-current={page === key ? "page" : undefined}
+              >
+                <Icon size={19} />
+                <span>{label}</span>
+                {key === "overview" && <span className="nav-dot" />}
+              </button>
+            ))}
+          </nav>
+          <div className="sidebar-bottom">
+            <div className="privacy-icon">
+              <ShieldCheck size={23} />
+            </div>
+            <strong>Just you and your money.</strong>
+            <p>
+              Your ledger stays in this browser. No bank login. No tracking.
+            </p>
+            <button className="text-button" onClick={() => setPage("settings")}>
+              About your data <ArrowRight size={14} />
+            </button>
+          </div>
+        </aside>
+        <div className="main-area">
+          <header className="topbar">
+            <div className="breadcrumb">
+              My workspace <span>/</span>
+              <strong>{navItems.find((x) => x[0] === page)?.[1]}</strong>
+            </div>
+            <div className="topbar-right">
+              <span className="local-tag">
+                <span /> Saved on this device
+              </span>
+              <button
+                className="profile"
+                title="Open settings"
+                aria-label="Open settings"
+                onClick={() => setPage("settings")}
+              >
+                N
+              </button>
+            </div>
+          </header>
+          <main>
+            {store.recovery && (
+              <div className="alert error" role="alert">
+                <p>
+                  {store.recovery.message}
+                  {store.recovery.skipped > 0
+                    ? ` ${store.recovery.skipped} invalid record(s) skipped in this read-only view.`
+                    : ""}
+                </p>
+                <div className="recovery-actions">
+                  <button
+                    className="secondary"
+                    onClick={exportOriginal}
+                    disabled={store.recovery.raw === null}
+                  >
+                    Export original data
+                  </button>
+                  <button
+                    className="secondary"
+                    disabled={!recoveryExported}
+                    onClick={acceptRecovery}
+                  >
+                    Use recovered ledger
+                  </button>
+                  <button
+                    className="secondary"
+                    onClick={() => setPage("settings")}
+                  >
+                    Restore a backup
+                  </button>
+                </div>
+              </div>
+            )}
+            {demo && (
+              <div className="demo-banner">
+                <span>
+                  <span className="demo-badge">DEMO</span> A little inspiration.
+                  You’re exploring sample data.
+                </span>
+                <button onClick={() => switchMode("personal")}>
+                  Start my own ledger <ArrowRight size={15} />
+                </button>
+              </div>
+            )}
+            <div className="page-heading">
+              <div>
+                <div className="eyebrow">YOUR MONEY, A LITTLE CLEARER</div>
+                <h1>
+                  {page === "overview"
+                    ? "The bigger picture."
+                    : page === "transactions"
+                      ? "Every little detail."
+                      : page === "budgets"
+                        ? "Make room for what matters."
+                        : "Make yourself at home."}
+                </h1>
+                <p>
+                  {page === "overview"
+                    ? "A simple look at where you are and where your money goes."
+                    : page === "transactions"
+                      ? "Your income and spending, all in one place."
+                      : page === "budgets"
+                        ? "A little intention today. More possibilities tomorrow."
+                        : "Your preferences, your data, your peace of mind."}
+                </p>
+              </div>
+              <div className="heading-actions">
+                {page !== "settings" && (
+                  <button
+                    className="primary"
+                    onClick={() => setModal({ type: "transaction" })}
+                  >
+                    <Plus size={17} /> Add transaction
+                  </button>
+                )}
+              </div>
+            </div>
+            {page !== "settings" && (
+              <div className="period-row">
+                <div className="month-picker">
+                  <button
+                    aria-label="Previous month"
+                    onClick={() => shiftMonth(-1)}
+                  >
+                    <ChevronLeft size={17} />
+                  </button>
+                  <label className="month-label">
+                    {monthName}
+                    <input
+                      aria-label="Select month"
+                      type="month"
+                      value={month}
+                      onChange={(e) => {
+                        if (e.target.value) setMonth(e.target.value);
+                      }}
+                    />
+                  </label>
+                  <button aria-label="Next month" onClick={() => shiftMonth(1)}>
+                    <ChevronRight size={17} />
+                  </button>
+                </div>
+                <div className="period-note">
+                  <span className="live-dot" />{" "}
+                  {month === monthKey()
+                    ? "This month so far"
+                    : "Monthly overview"}
+                </div>
+              </div>
+            )}
+            {page === "overview" && (
+              <>
+                <section className="stats-grid" aria-label="Monthly summary">
+                  <div className="stat-card balance-card">
+                    <div className="stat-top">
+                      <span>
+                        {stats.income
+                          ? "Left this month"
+                          : "Income not entered"}
+                      </span>
+                      <Wallet size={19} />
+                    </div>
+                    <div className="stat-value">
+                      {stats.income ? fmt(stats.balance) : "—"}
+                    </div>
+                    <div className="stat-foot">
+                      {stats.income
+                        ? "Income minus expenses"
+                        : `Expenses recorded: ${fmt(stats.spending, true)}`}{" "}
+                      <ArrowUpRight size={15} />
+                    </div>
+                  </div>
+                  <Stat
+                    label="Money in"
+                    value={fmt(stats.income)}
+                    icon={ArrowDownLeft}
+                    tone="green"
+                    foot={`${sorted.filter((t) => t.type === "income").length} income transactions`}
+                  />
+                  <Stat
+                    label="Money out"
+                    value={fmt(stats.spending)}
+                    icon={ArrowUpRight}
+                    tone="orange"
+                    foot={`${sorted.filter((t) => t.type === "expense").length} expense transactions`}
+                  />
+                  <Stat
+                    label="Savings rate"
+                    value={stats.income ? `${stats.rate}%` : "—"}
+                    icon={TrendingUp}
+                    tone="blue"
+                    foot={
+                      stats.income
+                        ? "Of this month’s income"
+                        : "Add income to see your rate"
+                    }
+                  />
+                </section>
+                <div className="overview-grid">
+                  <section className="panel cashflow-panel">
+                    <div className="panel-heading">
+                      <div>
+                        <h2>Money in, money out</h2>
+                        <p>Your monthly rhythm, at a glance.</p>
+                      </div>
+                      <div className="chart-legend">
+                        <span>
+                          <i className="in" />
+                          Income
+                        </span>
+                        <span>
+                          <i className="out" />
+                          Expenses
+                        </span>
+                      </div>
+                    </div>
+                    <Cashflow transactions={sorted} month={month} fmt={fmt} />
+                    <div className="chart-bottom">
+                      <span>
+                        <span className="tiny-icon">
+                          <TrendingUp size={14} />
+                        </span>
+                        {!sorted.length
+                          ? "Add your first transaction to see your monthly rhythm."
+                          : stats.balance >= 0
+                            ? "You’re spending less than you earn."
+                            : "Your spending is ahead of your income."}
+                      </span>
+                      <strong>
+                        {stats.income ? `${stats.rate}% kept` : "Keep tracking"}
+                      </strong>
+                    </div>
+                  </section>
+                  <section className="panel breakdown-panel">
+                    <div className="panel-heading">
+                      <div>
+                        <h2>Where it went</h2>
+                        <p>The things your money made happen.</p>
+                      </div>
+                      <span className="round-icon">
+                        <ChartNoAxesCombined size={17} />
+                      </span>
+                    </div>
+                    <Donut
+                      spending={spending}
+                      total={stats.spending}
+                      fmt={fmt}
+                    />
+                    <div className="category-legend">
+                      {spending.slice(0, 3).map(([name, value], i) => (
+                        <button
+                          key={name}
+                          onClick={() => {
+                            jumpTransactions();
+                            setCategoryFilter(name);
+                          }}
+                        >
+                          <i className={`cat-dot c${i}`} />
+                          <span>{name}</span>
+                          <strong>
+                            {Math.round((value / stats.spending) * 100)}%
+                          </strong>
+                        </button>
+                      ))}
+                      {spending.length > 3 && (
+                        <div>
+                          <i className="cat-dot c3" />
+                          <span>Everything else</span>
+                          <strong>
+                            {Math.round(
+                              (spending
+                                .slice(3)
+                                .reduce((s, [, v]) => s + v, 0) /
+                                stats.spending) *
+                                100,
+                            )}
+                            %
+                          </strong>
+                        </div>
+                      )}
+                    </div>
+                  </section>
+                  <section className="panel recent-panel">
+                    <div className="panel-heading">
+                      <div>
+                        <h2>Recent transactions</h2>
+                        <p>A few of your latest comings and goings.</p>
+                      </div>
+                      <button
+                        className="text-button"
+                        onClick={jumpTransactions}
+                      >
+                        View all <ArrowRight size={15} />
+                      </button>
+                    </div>
+                    <TransactionList
+                      list={sorted.slice(0, 5)}
+                      fmt={fmt}
+                      onEdit={(t) =>
+                        setModal({ type: "transaction", transaction: t })
+                      }
+                    />
+                  </section>
+                  <section className="panel budget-panel">
+                    <div className="panel-heading">
+                      <div>
+                        <h2>A plan for your spending</h2>
+                        <p>Small limits. A little more freedom.</p>
+                      </div>
+                    </div>
+                    {Object.keys(budget).length ? (
+                      <div className="budget-preview">
+                        {Object.entries(budget)
+                          .slice(0, 3)
+                          .map(([category, limit]) => (
+                            <BudgetMeter
+                              key={category}
+                              category={category}
+                              limit={limit}
+                              spent={
+                                spending.find((x) => x[0] === category)?.[1] ||
+                                0
+                              }
+                              fmt={fmt}
+                            />
+                          ))}
+                      </div>
+                    ) : (
+                      <div className="small-empty">
+                        <Target size={28} />
+                        <p>Give your money a little direction.</p>
+                      </div>
+                    )}
+                    <button
+                      className="wide-secondary"
+                      onClick={() => setPage("budgets")}
+                    >
+                      {Object.keys(budget).length
+                        ? "See your budgets"
+                        : "Create a budget"}
+                      <ArrowRight size={15} />
+                    </button>
+                  </section>
+                </div>
+                <div className="bottom-note">
+                  <ShieldCheck size={15} /> A private space for your everyday
+                  money. Stored on this browser, not on a server.
+                </div>
+              </>
+            )}
+            {page === "transactions" && (
+              <section className="panel all-transactions">
+                <div className="transactions-toolbar">
+                  <div className="search-field">
+                    <Search size={17} />
+                    <input
+                      aria-label="Search transactions"
+                      placeholder="Search transactions…"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                    />
+                  </div>
+                  <select
+                    aria-label="Filter transaction type"
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                  >
+                    <option value="all">All types</option>
+                    <option value="expense">Expenses</option>
+                    <option value="income">Income</option>
+                  </select>
+                  <select
+                    aria-label="Filter category"
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                  >
+                    <option value="all">All categories</option>
+                    {categoryNames.map((c) => (
+                      <option key={c}>{c}</option>
+                    ))}
+                  </select>
+                  <div className="toolbar-spacer" />
+                  <button
+                    className="secondary"
+                    onClick={() => setModal({ type: "import" })}
+                  >
+                    <Upload size={16} /> Import CSV
+                  </button>
+                  <button
+                    className="secondary icon-on-mobile"
+                    onClick={exportCSV}
+                    aria-label="Export all transactions as CSV"
+                  >
+                    <Download size={16} />
+                    <span>Export all</span>
+                  </button>
+                </div>
+                <TransactionList
+                  list={sorted.filter(
+                    (t) =>
+                      (filter === "all" || t.type === filter) &&
+                      (categoryFilter === "all" ||
+                        t.category === categoryFilter) &&
+                      `${t.description} ${t.category} ${t.note}`
+                        .toLowerCase()
+                        .includes(search.toLowerCase()),
+                  )}
+                  fmt={fmt}
+                  onEdit={(t) =>
+                    setModal({ type: "transaction", transaction: t })
+                  }
+                  full
+                />
+                <div className="table-footer">
+                  Showing {monthName}. CSV exports include all months.
+                </div>
+              </section>
+            )}
+            {page === "budgets" && (
+              <>
+                <section className="budget-summary">
+                  <div>
+                    <span>Total planned</span>
+                    <strong>{fmt(budgetTotal)}</strong>
+                  </div>
+                  <div>
+                    <span>Total expenses</span>
+                    <strong>{fmt(stats.spending)}</strong>
+                  </div>
+                  <div>
+                    <span>Within budgeted categories</span>
+                    <strong>
+                      {fmt(
+                        Object.keys(budget).reduce(
+                          (s, c) =>
+                            s + (spending.find((x) => x[0] === c)?.[1] || 0),
+                          0,
+                        ),
+                      )}
+                    </strong>
+                  </div>
+                  <button
+                    className="secondary"
+                    onClick={() => setModal({ type: "budget" })}
+                  >
+                    <Pencil size={16} /> Edit budgets
+                  </button>
+                </section>
+                <div className="budget-cards">
+                  {expenseNames.map((category) => (
+                    <section className="panel budget-category" key={category}>
+                      <div className="budget-category-top">
+                        <CategoryIcon category={category} />
+                        <button
+                          className="icon-button"
+                          aria-label={`Edit ${category} budget`}
+                          onClick={() => setModal({ type: "budget", category })}
+                        >
+                          <Pencil size={15} />
+                        </button>
+                      </div>
+                      <BudgetMeter
+                        category={category}
+                        limit={budget[category] || 0}
+                        spent={
+                          spending.find((x) => x[0] === category)?.[1] || 0
+                        }
+                        fmt={fmt}
+                      />
+                    </section>
+                  ))}
+                </div>
+                <p className="helper">
+                  Budgets apply to {monthName} only. Every expense counts toward
+                  spending, even without a category budget.
+                </p>
+              </>
+            )}
+            {page === "settings" && (
+              <div className="settings-grid">
+                <section className="panel settings-panel">
+                  <div className="section-icon">
+                    <Settings size={22} />
+                  </div>
+                  <h2>A ledger that feels like yours</h2>
+                  <p>Choose how your amounts appear.</p>
+                  <label className="field">
+                    Currency
+                    <select
+                      value={ledger.currency}
+                      onChange={(e) =>
+                        update(
+                          { ...ledger, currency: e.target.value },
+                          "Currency updated",
+                        )
+                      }
+                    >
+                      <option value="VND">VND — Vietnamese đồng</option>
+                      <option value="USD">USD — US dollar</option>
+                      <option value="EUR">EUR — Euro</option>
+                      <option value="GBP">GBP — British pound</option>
+                    </select>
+                  </label>
+                  <p className="helper">
+                    A single currency per ledger. Changing this changes the
+                    label, not the amounts; there is no currency conversion.
+                  </p>
+                  <hr />
+                  <CategoryManager
+                    ledger={ledger}
+                    onSave={(next) => update(next, "Categories updated")}
+                  />
+                  <hr />
+                  <h3>
+                    {demo
+                      ? "Ready for your own numbers?"
+                      : "A little inspiration?"}
+                  </h3>
+                  <p>
+                    {demo
+                      ? "Start an empty personal ledger, separate from the demo."
+                      : "Explore the sample ledger. Your own data stays untouched."}
+                  </p>
+                  <button
+                    className="secondary"
+                    onClick={() => switchMode(demo ? "personal" : "demo")}
+                  >
+                    {demo ? "Start my own ledger" : "Explore demo data"}{" "}
+                    <ArrowRight size={16} />
+                  </button>
+                </section>
+                <section className="panel settings-panel">
+                  <div className="section-icon">
+                    <ShieldCheck size={22} />
+                  </div>
+                  <h2>Your data belongs to you</h2>
+                  <p>
+                    Everything is saved in this browser on this device. There is
+                    no account, bank connection, or cloud sync. Clearing browser
+                    data removes your ledger.
+                  </p>
+                  <div className="setting-action">
+                    <div>
+                      <strong>Back up your ledger</strong>
+                      <span>All transactions, budgets, and preferences.</span>
+                    </div>
+                    <button className="secondary" onClick={backup}>
+                      <Download size={16} /> Backup
+                    </button>
+                  </div>
+                  <div className="setting-action">
+                    <div>
+                      <strong>Restore a backup</strong>
+                      <span>
+                        Replace this ledger with a Pocket JSON backup.
+                      </span>
+                    </div>
+                    <label className="secondary file-button">
+                      <Upload size={16} /> Restore
+                      <input
+                        type="file"
+                        accept=".json,application/json"
+                        onChange={(e) => {
+                          restore(e.target.files[0]);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <div className="setting-action">
+                    <div>
+                      <strong>Take your transactions with you</strong>
+                      <span>A CSV for spreadsheets or another app.</span>
+                    </div>
+                    <button className="secondary" onClick={exportCSV}>
+                      <FileSpreadsheet size={16} /> CSV
+                    </button>
+                  </div>
+                  <div className="danger-zone">
+                    <strong>Clear {demo ? "demo" : "personal"} ledger</strong>
+                    <p>Removes all transactions and budgets in this ledger.</p>
+                    <button
+                      className="danger-button"
+                      onClick={() =>
+                        setModal({ type: "clear", original: store })
+                      }
+                    >
+                      <Trash2 size={15} /> Clear ledger
+                    </button>
+                  </div>
+                </section>
+                <div className="settings-tip">
+                  <CircleHelp size={20} />
+                  <p>
+                    Using another phone or browser? Download a backup here, then
+                    restore it there to move your ledger.
+                  </p>
+                </div>
+              </div>
+            )}
+          </main>
+          <footer className="page-footer">
+            <span>
+              pocket. <span>A little clarity goes a long way.</span>
+            </span>
+            <span>Made for your everyday.</span>
+          </footer>
+        </div>
+        <nav className="mobile-nav" aria-label="Mobile navigation">
+          {navItems.map(([key, label, Icon]) => (
+            <button
+              key={key}
+              className={page === key ? "active" : ""}
+              onClick={() => setPage(key)}
+              aria-current={page === key ? "page" : undefined}
+            >
+              <Icon size={21} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+        {notice && (
+          <div
+            className={`toast ${notice.error ? "toast-error" : ""}`}
+            role={notice.error ? "alert" : "status"}
+          >
+            {notice.error ? <CircleHelp size={18} /> : <Check size={18} />}
+            <span>{notice.text}</span>
+            {notice.action && (
+              <button className="undo-button" onClick={notice.action.run}>
+                {notice.action.label}
+              </button>
+            )}
+            <button
+              aria-label="Dismiss notification"
+              onClick={() => setNotice(null)}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        )}
+        {modal?.type === "transaction" && (
+          <TransactionModal
+            transaction={modal.transaction}
+            currency={ledger.currency}
+            categoryNames={categoryNames}
+            categoryOptions={{
+              income: categoriesForType(ledger, "income"),
+              expense: categoriesForType(ledger, "expense"),
+            }}
+            onClose={() => setModal(null)}
+            onSave={saveTransaction}
+            onDelete={removeTransaction}
+          />
+        )}
+        {modal?.type === "budget" && (
+          <BudgetModal
+            budget={budget}
+            categoryNames={expenseNames}
+            previousBudget={
+              ledger.budgets[
+                (() => {
+                  const d = new Date(month + "-01T12:00:00");
+                  d.setMonth(d.getMonth() - 1);
+                  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+                })()
+              ] || {}
+            }
+            currency={ledger.currency}
+            category={modal.category}
+            monthName={monthName}
+            onClose={() => setModal(null)}
+            onSave={async (next, original) => {
+              if (JSON.stringify(budget) !== JSON.stringify(original)) {
+                notify(
+                  "This budget changed in another tab. Reopen it before saving.",
+                  true,
+                );
+                return;
+              }
+              if (
+                await update(
+                  { ...ledger, budgets: { ...ledger.budgets, [month]: next } },
+                  "Monthly budgets saved",
+                )
+              )
+                setModal(null);
+            }}
+          />
+        )}
+        {modal?.type === "import" && (
+          <ImportModal
+            currency={ledger.currency}
+            existing={ledger.transactions}
+            categoryNames={categoryNames}
+            onClose={() => setModal(null)}
+            onImport={async (transactions) => {
+              if (
+                await update(
+                  {
+                    ...ledger,
+                    transactions: [...ledger.transactions, ...transactions],
+                  },
+                  `${transactions.length} transactions imported`,
+                )
+              ) {
+                if (transactions.length)
+                  setMonth(
+                    transactions
+                      .map((t) => t.date)
+                      .sort()
+                      .at(-1)
+                      .slice(0, 7),
+                  );
+                setModal(null);
+              }
+            }}
+          />
+        )}
+        {["clear", "restore"].includes(modal?.type) && (
+          <Modal
+            title={
+              modal.type === "clear"
+                ? "Start with a clean slate?"
+                : "Replace this ledger?"
+            }
+            onClose={() => setModal(null)}
+          >
+            <p className="modal-description">
+              {modal.type === "clear"
+                ? "This removes all transactions and budgets from your current ledger. Your other ledger is not affected."
+                : "The backup will replace all transactions, budgets, and currency settings in your current ledger."}{" "}
+              Download a backup first if you want to keep your current data.
+            </p>
+            <div className="modal-actions">
+              <button className="secondary" onClick={backup}>
+                <Download size={16} /> Back up first
+              </button>
+              <button
+                className="danger-button filled"
+                onClick={async () => {
+                  if (
+                    await update(
+                      modal.type === "clear"
+                        ? { ...emptyLedger(), currency: ledger.currency }
+                        : modal.data,
+                      modal.type === "clear"
+                        ? "Ledger cleared"
+                        : "Backup restored",
+                      store.recovery && modal.type === "restore"
+                        ? { recoverRaw: store.recovery.raw }
+                        : {
+                            replaceMode: store.mode,
+                            baseOverride: modal.original || store,
+                          },
+                    )
+                  ) {
+                    setMonth(
+                      modal.type === "restore" && modal.data.transactions.length
+                        ? modal.data.transactions
+                            .map((t) => t.date)
+                            .sort()
+                            .at(-1)
+                            .slice(0, 7)
+                        : monthKey(),
+                    );
+                    setModal(null);
+                  }
+                }}
+              >
+                {modal.type === "clear"
+                  ? "Clear ledger"
+                  : "Replace and restore"}
+              </button>
+            </div>
+          </Modal>
+        )}
+      </div>
+    </DialogFocus.Provider>
+  );
+}
+function CategoryManager({ ledger, onSave }) {
+  const [name, setName] = useState(""),
+    [type, setType] = useState("expense"),
+    [editing, setEditing] = useState(null),
+    [replacement, setReplacement] = useState("Other"),
+    [error, setError] = useState("");
+  const names = categoryList(ledger);
+  async function apply(action) {
+    try {
+      setError("");
+      if (await onSave(action())) {
+        setName("");
+        setEditing(null);
+      }
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+  return (
+    <div className="category-manager">
+      <h3>Your categories</h3>
+      <p>
+        Add, rename, or remove categories. Renaming updates existing
+        transactions and budgets; removing moves them to a category you choose.
+      </p>
+      <form
+        className="category-add"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          apply(() => addCategory(ledger, name, type));
+        }}
+      >
+        <input
+          aria-label="New category name"
+          placeholder="New category name"
+          maxLength="40"
+          value={editing ? "" : name}
+          onChange={(e) => {
+            setEditing(null);
+            setName(e.target.value);
+          }}
+        />
+        <select
+          aria-label="New category type"
+          value={type}
+          onChange={(e) => setType(e.target.value)}
+        >
+          <option value="expense">Expense</option>
+          <option value="income">Income</option>
+        </select>
+        <button className="secondary" type="submit">
+          <Plus size={16} />
+          Add
+        </button>
+      </form>
+      <div className="managed-categories">
+        {names.map((c) => (
+          <div className="managed-category" key={c}>
+            {editing?.old === c ? (
+              <div className="category-editor">
+                {editing.remove ? (
+                  <>
+                    <p>Move all “{c}” transactions and budgets to:</p>
+                    <select
+                      aria-label="Replacement category"
+                      value={replacement}
+                      onChange={(e) => setReplacement(e.target.value)}
+                    >
+                      {names
+                        .filter((n) => n !== c)
+                        .map((n) => (
+                          <option key={n}>{n}</option>
+                        ))}
+                    </select>
+                  </>
+                ) : (
+                  <input
+                    autoFocus
+                    aria-label={`Rename ${c}`}
+                    maxLength="40"
+                    value={editing.name}
+                    onChange={(e) =>
+                      setEditing({ ...editing, name: e.target.value })
+                    }
+                  />
+                )}
+                <div>
+                  <button
+                    className="secondary"
+                    onClick={() => setEditing(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    className={editing.remove ? "danger-button" : "primary"}
+                    onClick={() =>
+                      apply(() =>
+                        changeCategory(
+                          ledger,
+                          c,
+                          editing.remove ? replacement : editing.name,
+                          { remove: editing.remove },
+                        ),
+                      )
+                    }
+                  >
+                    {editing.remove ? "Move and delete" : "Save name"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <span>
+                  <CategoryIcon category={c} />
+                  {c}
+                </span>
+                {c === "Other" ? (
+                  <small>Fallback</small>
+                ) : (
+                  <div>
+                    <button
+                      className="icon-button"
+                      aria-label={`Rename ${c}`}
+                      onClick={() => {
+                        setEditing({ old: c, name: c });
+                        setError("");
+                      }}
+                    >
+                      <Pencil size={15} />
+                    </button>
+                    <button
+                      className="icon-button"
+                      aria-label={`Delete category ${c}`}
+                      onClick={() => {
+                        setEditing({ old: c, remove: true });
+                        setReplacement("Other");
+                        setError("");
+                      }}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        ))}
+      </div>
+      {error && (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      )}
     </div>
-    <nav className="mobile-nav" aria-label="Mobile navigation">{navItems.map(([key,label,Icon])=><button key={key} className={page===key?'active':''} onClick={()=>setPage(key)} aria-current={page===key?'page':undefined}><Icon size={21}/><span>{label}</span></button>)}</nav>
-    {notice&&<div className={`toast ${notice.error?'toast-error':''}`} role={notice.error?'alert':'status'}>{notice.error?<CircleHelp size={18}/>:<Check size={18}/>}<span>{notice.text}</span><button aria-label="Dismiss notification" onClick={()=>setNotice(null)}><X size={15}/></button></div>}
-    {modal?.type==='transaction'&&<TransactionModal transaction={modal.transaction} currency={ledger.currency} onClose={()=>setModal(null)} onSave={saveTransaction} onDelete={removeTransaction}/>}
-    {modal?.type==='budget'&&<BudgetModal budget={budget} currency={ledger.currency} category={modal.category} monthName={monthName} onClose={()=>setModal(null)} onSave={next=>{if(update({...ledger,budgets:{...ledger.budgets,[month]:next}},'Monthly budgets saved'))setModal(null)}}/>}
-    {modal?.type==='import'&&<ImportModal currency={ledger.currency} existing={ledger.transactions} onClose={()=>setModal(null)} onImport={transactions=>{if(update({...ledger,transactions:[...ledger.transactions,...transactions]},`${transactions.length} transactions imported`)){if(transactions.length)setMonth(transactions.map(t=>t.date).sort().at(-1).slice(0,7));setModal(null)}}}/>} 
-    {['clear','restore'].includes(modal?.type)&&<Modal title={modal.type==='clear'?'Start with a clean slate?':'Replace this ledger?'} onClose={()=>setModal(null)}><p className="modal-description">{modal.type==='clear'?'This removes all transactions and budgets from your current ledger. Your other ledger is not affected.':'The backup will replace all transactions, budgets, and currency settings in your current ledger.'} Download a backup first if you want to keep your current data.</p><div className="modal-actions"><button className="secondary" onClick={backup}><Download size={16}/> Back up first</button><button className="danger-button filled" onClick={()=>{if(update(modal.type==='clear'?{...emptyLedger(),currency:ledger.currency}:modal.data,modal.type==='clear'?'Ledger cleared':'Backup restored')){setMonth(modal.type==='restore'&&modal.data.transactions.length?modal.data.transactions.map(t=>t.date).sort().at(-1).slice(0,7):monthKey());setModal(null)}}}>{modal.type==='clear'?'Clear ledger':'Replace and restore'}</button></div></Modal>}
-  </div>;
+  );
 }
-function Stat({label,value,icon:Icon,tone,foot}){return <div className="stat-card"><div className="stat-top"><span>{label}</span><span className={`stat-icon ${tone}`}><Icon size={17}/></span></div><div className="stat-value">{value}</div><div className="stat-foot">{foot}</div></div>}
-function CategoryIcon({category}){const Icon=categoryIcons[category]||Ellipsis;return <span className={`category-icon category-${categories.indexOf(category)%6}`}><Icon size={18}/></span>}
-function TransactionList({list,fmt,onEdit,full=false}){return <>{list.length?<div className="transaction-table"><div className="transaction-table-header"><span>Transaction</span><span>Category</span><span>Date</span><span>Amount</span></div>{list.map(t=><button className="transaction-row" key={t.id} onClick={()=>onEdit(t)} aria-label={`Edit ${t.description}`}><span className="transaction-name"><CategoryIcon category={t.category}/><span><strong>{t.description}</strong><small>{t.type==='income'?'Income':'Expense'}<span className="mobile-category"> · {t.category}</span></small></span></span><span className="transaction-category">{t.category}</span><span className="transaction-date">{new Date(t.date+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'})}</span><strong className={`transaction-amount ${t.type==='income'?'income':''}`}>{t.type==='income'?'+':'−'}{fmt(t.amount)}</strong></button>)}</div>:<div className="empty-state"><span><Inbox size={30}/></span><h3>{full?'No matching transactions':'A fresh start looks good on you.'}</h3><p>{full?'Try another month or filter, or add a transaction.':'Add your income or an everyday expense to begin.'}</p></div>}</>}
-function BudgetMeter({category,limit,spent,fmt}){const percent=limit?spent/limit*100:0;return <div className="budget-meter"><div className="budget-label"><strong>{category}</strong><span>{limit?`${Math.round(percent)}%`:'No limit yet'}</span></div><div className={`progress-track ${percent>100?'over':''}`}><span style={{width:`${Math.min(percent,100)}%`}}/></div><div className="budget-values"><span>{fmt(spent)} <span>spent</span></span><span>{limit?`of ${fmt(limit)}`:'Set a budget'}</span></div>{percent>100&&<div className="over-budget">{fmt(spent-limit)} over budget</div>}</div>}
-function Cashflow({transactions,month,fmt}){const days=new Date(Number(month.slice(0,4)),Number(month.slice(5)),0).getDate(),weeks=Array.from({length:Math.ceil(days/7)},()=>({income:0,expense:0}));for(const t of transactions)weeks[Math.floor((Number(t.date.slice(-2))-1)/7)][t.type]+=t.amount;const max=Math.max(...weeks.flatMap(w=>[w.income,w.expense]),1);return <div className="cashflow-chart" aria-label="Weekly income and expense comparison"><div className="chart-axis">{[1,.75,.5,.25,0].map(x=><span key={x}>{fmt(max*x,true)}</span>)}</div><div className="chart-plot"><div className="grid-lines">{[0,1,2,3,4].map(x=><i key={x}/>)}</div><div className="bar-groups">{weeks.map((w,i)=><div className="bar-group" key={i}><div className="bars">{['income','expense'].map(type=><div tabIndex="0" className={`chart-bar ${type}`} key={type} style={{height:`${w[type]/max*100}%`,minHeight:w[type]?3:0}} aria-label={`Week ${i+1} ${type}: ${fmt(w[type])}`}><span className="bar-tooltip">Week {i+1} {type}<strong>{fmt(w[type])}</strong></span></div>)}</div><span className="bar-label">{i*7+1}–{Math.min((i+1)*7,days)}</span></div>)}</div></div></div>}
-function Donut({spending,total,fmt}){const grouped=[...spending.slice(0,3),...(spending.length>3?[['Everything else',spending.slice(3).reduce((s,[,v])=>s+v,0)]]:[])];let offset=0;return <div className="donut-wrap"><svg viewBox="0 0 200 200" role="img" aria-label={`Total expenses ${fmt(total)}`}><circle className="donut-bg" cx="100" cy="100" r="77" fill="none" strokeWidth="21"/>{grouped.map(([name,value],i)=>{const dash=value/(total||1)*483.8;const old=offset;offset+=dash;return <circle key={name} className={`donut-segment c${i}`} cx="100" cy="100" r="77" fill="none" strokeWidth="21" strokeDasharray={`${dash} ${483.8-dash}`} strokeDashoffset={-old} transform="rotate(-90 100 100)"><title>{name}: {fmt(value)}</title></circle>})}</svg><div className="donut-center"><span>Total expenses</span><strong>{fmt(total,true)}</strong><small>{spending.length} categories</small></div></div>}
-function Modal({title,children,onClose,wide=false}){const ref=useRef();useEffect(()=>{const d=ref.current;d.showModal();return()=>d.close()},[]);return <dialog ref={ref} className={`modal ${wide?'wide':''}`} onCancel={e=>{e.preventDefault();onClose()}} onClick={e=>{if(e.target===ref.current){const r=ref.current.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)onClose()}}} aria-labelledby="modal-title"><div className="modal-heading"><h2 id="modal-title">{title}</h2><button type="button" className="icon-button" aria-label="Close dialog" onClick={onClose}><X size={20}/></button></div>{children}</dialog>}
-function TransactionModal({transaction,currency,onClose,onSave,onDelete}){
-  const [form,setForm]=useState(transaction||{id:crypto.randomUUID(),type:'expense',amount:'',description:'',category:'Food & drinks',date:today(),note:''}),[confirmDelete,setConfirmDelete]=useState(false),[error,setError]=useState('');
-  const change=(key,value)=>setForm(f=>({...f,[key]:value}));
-  function submit(e){e.preventDefault();const amount=Number(form.amount);if(!Number.isFinite(amount)||amount<=0||amount>1e15){setError('Enter an amount greater than zero.');return;}onSave({...form,amount,description:form.description.trim(),note:form.note.trim()});}
-  return <Modal title={transaction?'Transaction details':'A new little detail'} onClose={onClose}><p className="modal-description">{transaction?'Keep your ledger up to date.':'Big or small, it all adds up.'}</p><form onSubmit={submit}><div className="type-toggle">{['expense','income'].map(type=><button key={type} type="button" className={form.type===type?'selected':''} onClick={()=>setForm({...form,type,category:type==='income'?'Salary':'Food & drinks'})}>{type==='income'?<ArrowDownLeft size={17}/>:<ArrowUpRight size={17}/>} {type==='income'?'Income':'Expense'}</button>)}</div><label className="field">Amount ({currency})<input autoFocus type="number" min={currency==='VND'?'1':'0.01'} max="1000000000000000" step={currency==='VND'?'1':'0.01'} placeholder="0" required value={form.amount} onChange={e=>change('amount',e.target.value)}/></label><label className="field">Description<input placeholder={form.type==='income'?'e.g. Monthly salary':'e.g. Coffee with a friend'} required maxLength="120" value={form.description} onChange={e=>change('description',e.target.value)} pattern=".*\S.*"/></label><div className="form-grid"><label className="field">Category<select value={form.category} onChange={e=>change('category',e.target.value)}>{categories.map(c=><option key={c}>{c}</option>)}</select></label><label className="field">Date<input type="date" required min="1900-01-01" max="2200-12-31" value={form.date} onChange={e=>change('date',e.target.value)}/></label></div><label className="field">Note <span className="optional">optional</span><textarea maxLength="500" rows="2" placeholder="Anything you’d like to remember?" value={form.note} onChange={e=>change('note',e.target.value)}/></label>{error&&<p className="error-text" role="alert">{error}</p>}<div className="modal-actions">{transaction?<button type="button" className="danger-button" onClick={()=>confirmDelete?onDelete(transaction.id):setConfirmDelete(true)}><Trash2 size={16}/>{confirmDelete?'Confirm delete':'Delete'}</button>:<button type="button" className="secondary" onClick={onClose}>Cancel</button>}<button className="primary" type="submit"><Check size={16}/>{transaction?'Save changes':'Add transaction'}</button></div></form></Modal>
+function Stat({ label, value, icon: Icon, tone, foot }) {
+  return (
+    <div className="stat-card">
+      <div className="stat-top">
+        <span>{label}</span>
+        <span className={`stat-icon ${tone}`}>
+          <Icon size={17} />
+        </span>
+      </div>
+      <div className="stat-value">{value}</div>
+      <div className="stat-foot">{foot}</div>
+    </div>
+  );
 }
-function BudgetModal({budget,currency,category,monthName,onSave,onClose}){const [values,setValues]=useState(budget);return <Modal title={`Plan for ${monthName}`} onClose={onClose}><p className="modal-description">Set a monthly limit per category in {currency}. Leave blank to remove a limit.</p><form onSubmit={e=>{e.preventDefault();onSave(Object.fromEntries(Object.entries(values).filter(([,v])=>Number(v)>0).map(([k,v])=>[k,Number(v)])))}}><div className="budget-form">{(category?[category]:expenseCategories).map(c=><label className="budget-field" key={c}><span><CategoryIcon category={c}/>{c}</span><input aria-label={`${c} monthly limit`} autoFocus={c===category} type="number" min="0" max="1000000000000000" step={currency==='VND'?'1':'0.01'} placeholder="No limit" value={values[c]||''} onChange={e=>setValues({...values,[c]:e.target.value})}/></label>)}</div><div className="modal-actions"><button type="button" className="secondary" onClick={onClose}>Cancel</button><button className="primary">Save budgets</button></div></form></Modal>}
-function ImportModal({currency,existing,onImport,onClose}){
-  const [source,setSource]=useState(null),[mapping,setMapping]=useState({}),[error,setError]=useState(''),[dayFirst,setDayFirst]=useState(true),[positiveExpenses,setPositiveExpenses]=useState(false),[skipDuplicates,setSkipDuplicates]=useState(true);
-  const ready=mapping.date&&mapping.description&&(mapping.amount||mapping.debit||mapping.credit);
-  const result=source&&ready?mapRows(source.rows,mapping,{dayFirst,positiveExpenses}):{valid:[],invalid:[]};
-  const dedup=deduplicate(result.valid,existing),incoming=skipDuplicates?dedup.added:result.valid;
-  async function load(file){if(!file)return;setError('');setSource(null);try{if(file.size>5*1024*1024)throw Error('Choose a CSV smaller than 5 MB.');const parsed=readCSV(await file.text());setSource({...parsed,name:file.name});setMapping(guessMapping(parsed.headers));}catch(e){setError(e.message)}}
-  return <Modal title="Bring your transactions along" onClose={onClose} wide><p className="modal-description">Import a bank CSV into this {currency} ledger. Your file is read here in your browser, never uploaded.</p>{!source?<><label className="upload-zone"><span><Upload size={28}/></span><strong>Choose a CSV file</strong><p>Up to 5 MB · 10,000 rows</p><input type="file" accept=".csv,text/csv" onChange={e=>load(e.target.files[0])}/></label><div className="csv-help"><strong>A simple starting point</strong><code>date,description,amount,category<br/>2026-11-01,Coffee,-65000,Food &amp; drinks<br/>2026-11-02,Salary,32000000,Salary</code><p>Use negative amounts for expenses, positive for income. Debit/credit columns and an optional type column also work. Amounts use a dot for decimals and optional commas for thousands.</p></div></>:<><div className="import-file"><FileSpreadsheet size={20}/><div><strong>{source.name}</strong><span>{source.rows.length} rows found</span></div><button className="text-button" onClick={()=>setSource(null)}>Change</button></div><div className="mapping-grid">{[['date','Date *'],['description','Description *'],['amount','Signed amount'],['type','Type (optional)'],['debit','Debit / money out'],['credit','Credit / money in'],['category','Category (optional)']].map(([key,label])=><label className="field" key={key}>{label}<select value={mapping[key]||''} onChange={e=>setMapping({...mapping,[key]:e.target.value})}><option value="">Not used</option>{source.headers.map(h=><option key={h}>{h}</option>)}</select></label>)}</div><p className="helper">Map a signed amount column OR debit/credit columns. A mapped amount column takes priority. Unrecognized categories become Other (expenses) or Salary (income).</p><div className="import-options"><label><input type="checkbox" checked={dayFirst} onChange={e=>setDayFirst(e.target.checked)}/> Day-first dates (DD/MM/YYYY)</label><label><input type="checkbox" checked={positiveExpenses} onChange={e=>setPositiveExpenses(e.target.checked)}/> Treat positive amounts as expenses (unless type is provided)</label><label><input type="checkbox" checked={skipDuplicates} onChange={e=>setSkipDuplicates(e.target.checked)}/> Skip duplicate date, description, amount, and type</label></div>{!ready?<div className="alert">Map the date, description, and amount or debit/credit columns to preview.</div>:<><div className="import-summary"><span><Check size={16}/>{incoming.length} ready to import</span><span>{result.invalid.length} invalid{skipDuplicates?` · ${dedup.skipped} duplicates skipped`:''}</span></div>{result.invalid.length>0&&<div className="alert error">Invalid rows will be skipped: {result.invalid.slice(0,3).map(r=>`row ${r.row} (${r.reason})`).join('; ')}{result.invalid.length>3?'…':''}</div>}<div className="import-preview">{result.valid.slice(0,4).map(t=><div key={t.id}><span>{t.date}</span><strong>{t.description}</strong><span>{t.type==='expense'?'−':'+'}{money(t.amount,currency)}</span></div>)}</div></>}</>}{error&&<div className="alert error" role="alert">{error}</div>}<div className="modal-actions"><button className="secondary" onClick={onClose}>Cancel</button><button className="primary" disabled={!incoming.length} onClick={()=>onImport(incoming)}><Upload size={16}/>Import {incoming.length||''} {incoming.length===1?'transaction':'transactions'}</button></div></Modal>;
+function CategoryIcon({ category }) {
+  const Icon = categoryIcons[category] || Ellipsis;
+  return (
+    <span
+      className={`category-icon category-${categories.indexOf(category) % 6}`}
+    >
+      <Icon size={18} />
+    </span>
+  );
 }
-createRoot(document.getElementById('root')).render(<App/>);
+function TransactionList({ list, fmt, onEdit, full = false }) {
+  return (
+    <>
+      {list.length ? (
+        <div className="transaction-table">
+          <div className="transaction-table-header">
+            <span>Transaction</span>
+            <span>Category</span>
+            <span>Date</span>
+            <span>Amount</span>
+          </div>
+          {list.map((t) => (
+            <button
+              className="transaction-row"
+              key={t.id}
+              onClick={() => onEdit(t)}
+              aria-label={`Edit ${t.description}`}
+            >
+              <span className="transaction-name">
+                <CategoryIcon category={t.category} />
+                <span>
+                  <strong>{t.description}</strong>
+                  <small>
+                    {t.type === "income" ? "Income" : "Expense"}
+                    <span className="mobile-category"> · {t.category}</span>
+                  </small>
+                </span>
+              </span>
+              <span className="transaction-category">{t.category}</span>
+              <span className="transaction-date">
+                {new Date(t.date + "T12:00:00").toLocaleDateString("en-US", {
+                  month: "short",
+                  day: "numeric",
+                })}
+              </span>
+              <strong
+                className={`transaction-amount ${t.type === "income" ? "income" : ""}`}
+              >
+                {t.type === "income" ? "+" : "−"}
+                {fmt(t.amount)}
+              </strong>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="empty-state">
+          <span>
+            <Inbox size={30} />
+          </span>
+          <h3>
+            {full
+              ? "No matching transactions"
+              : "A fresh start looks good on you."}
+          </h3>
+          <p>
+            {full
+              ? "Try another month or filter, or add a transaction."
+              : "Add your income or an everyday expense to begin."}
+          </p>
+        </div>
+      )}
+    </>
+  );
+}
+function BudgetMeter({ category, limit, spent, fmt }) {
+  const percent = limit ? (spent / limit) * 100 : 0;
+  return (
+    <div className="budget-meter">
+      <div className="budget-label">
+        <strong>{category}</strong>
+        <span>{limit ? `${Math.round(percent)}%` : "No limit yet"}</span>
+      </div>
+      <div className={`progress-track ${percent > 100 ? "over" : ""}`}>
+        <span style={{ width: `${Math.min(percent, 100)}%` }} />
+      </div>
+      <div className="budget-values">
+        <span>
+          {fmt(spent)} <span>spent</span>
+        </span>
+        <span>{limit ? `of ${fmt(limit)}` : "Set a budget"}</span>
+      </div>
+      {percent > 100 && (
+        <div className="over-budget">{fmt(spent - limit)} over budget</div>
+      )}
+    </div>
+  );
+}
+function Cashflow({ transactions, month, fmt }) {
+  if (!transactions.length)
+    return (
+      <div className="empty-state chart-empty">
+        <ChartNoAxesCombined size={32} />
+        <h3>Your story starts here.</h3>
+        <p>Add income or an expense to see your monthly rhythm.</p>
+      </div>
+    );
+  const days = new Date(
+      Number(month.slice(0, 4)),
+      Number(month.slice(5)),
+      0,
+    ).getDate(),
+    weeks = Array.from({ length: Math.ceil(days / 7) }, () => ({
+      income: 0,
+      expense: 0,
+    }));
+  for (const t of transactions)
+    weeks[Math.floor((Number(t.date.slice(-2)) - 1) / 7)][t.type] += t.amount;
+  const max = Math.max(...weeks.flatMap((w) => [w.income, w.expense]), 1);
+  return (
+    <div
+      className="cashflow-chart"
+      aria-label="Weekly income and expense comparison"
+    >
+      <div className="chart-axis">
+        {[1, 0.75, 0.5, 0.25, 0].map((x) => (
+          <span key={x}>{fmt(max * x, true)}</span>
+        ))}
+      </div>
+      <div className="chart-plot">
+        <div className="grid-lines">
+          {[0, 1, 2, 3, 4].map((x) => (
+            <i key={x} />
+          ))}
+        </div>
+        <div className="bar-groups">
+          {weeks.map((w, i) => (
+            <div className="bar-group" key={i}>
+              <div className="bars">
+                {["income", "expense"].map((type) => (
+                  <div
+                    role="img"
+                    className={`chart-bar ${type}`}
+                    key={type}
+                    style={{
+                      height: `${(w[type] / max) * 100}%`,
+                      minHeight: w[type] ? 3 : 0,
+                    }}
+                    aria-label={`Week ${i + 1} ${type}: ${fmt(w[type])}`}
+                  >
+                    <span className="bar-tooltip">
+                      Week {i + 1} {type}
+                      <strong>{fmt(w[type])}</strong>
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <span className="bar-label">
+                {i * 7 + 1}–{Math.min((i + 1) * 7, days)}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+function Donut({ spending, total, fmt }) {
+  const grouped = [
+    ...spending.slice(0, 3),
+    ...(spending.length > 3
+      ? [["Everything else", spending.slice(3).reduce((s, [, v]) => s + v, 0)]]
+      : []),
+  ];
+  let offset = 0;
+  return (
+    <div className="donut-wrap">
+      <svg
+        viewBox="0 0 200 200"
+        role="img"
+        aria-label={`Total expenses ${fmt(total)}`}
+      >
+        <circle
+          className="donut-bg"
+          cx="100"
+          cy="100"
+          r="77"
+          fill="none"
+          strokeWidth="21"
+        />
+        {grouped.map(([name, value], i) => {
+          const dash = (value / (total || 1)) * 483.8;
+          const old = offset;
+          offset += dash;
+          return (
+            <circle
+              key={name}
+              className={`donut-segment c${i}`}
+              cx="100"
+              cy="100"
+              r="77"
+              fill="none"
+              strokeWidth="21"
+              strokeDasharray={`${dash} ${483.8 - dash}`}
+              strokeDashoffset={-old}
+              transform="rotate(-90 100 100)"
+            >
+              <title>
+                {name}: {fmt(value)}
+              </title>
+            </circle>
+          );
+        })}
+      </svg>
+      <div className="donut-center">
+        <span>Total expenses</span>
+        <strong>{fmt(total, true)}</strong>
+        <small>{spending.length} categories</small>
+      </div>
+    </div>
+  );
+}
+function Modal({ title, children, onClose, wide = false, dirty = false }) {
+  const ref = useRef();
+  const focusTarget = React.useContext(DialogFocus)?.current;
+  const [discard, setDiscard] = useState(false);
+  const requestClose = () => (dirty ? setDiscard(true) : onClose());
+  useEffect(() => {
+    const d = ref.current;
+    const opener = focusTarget || document.activeElement;
+    d.showModal();
+    return () => {
+      d.close();
+      setTimeout(() => {
+        if (opener?.isConnected) opener.focus();
+        else
+          document
+            .querySelector(
+              ".heading-actions button,.nav-item.active,.mobile-nav .active",
+            )
+            ?.focus();
+      }, 0);
+    };
+  }, []);
+  useEffect(() => {
+    const handler = (e) => {
+      if (dirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [dirty]);
+  return (
+    <dialog
+      ref={ref}
+      className={`modal ${wide ? "wide" : ""}`}
+      onCancel={(e) => {
+        e.preventDefault();
+        requestClose();
+      }}
+      onClick={(e) => {
+        if (e.target === ref.current) {
+          const r = ref.current.getBoundingClientRect();
+          if (
+            e.clientX < r.left ||
+            e.clientX > r.right ||
+            e.clientY < r.top ||
+            e.clientY > r.bottom
+          )
+            requestClose();
+        }
+      }}
+      aria-labelledby="modal-title"
+    >
+      <div className="modal-heading">
+        <h2 id="modal-title">{title}</h2>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Close dialog"
+          onClick={requestClose}
+        >
+          <X size={20} />
+        </button>
+      </div>
+      {discard ? (
+        <div className="discard-prompt" role="alert">
+          <h3>Discard changes?</h3>
+          <p>Your unsaved changes will be lost.</p>
+          <div className="modal-actions">
+            <button
+              className="secondary"
+              autoFocus
+              onClick={() => setDiscard(false)}
+            >
+              Keep editing
+            </button>
+            <button className="danger-button filled" onClick={onClose}>
+              Discard changes
+            </button>
+          </div>
+        </div>
+      ) : (
+        children
+      )}
+    </dialog>
+  );
+}
+function TransactionModal({
+  transaction,
+  currency,
+  categoryNames = categories,
+  categoryOptions = {
+    income: categories.filter((c) =>
+      ["Salary", "Freelance", "Gifts", "Other"].includes(c),
+    ),
+    expense: expenseCategories,
+  },
+  onClose,
+  onSave,
+  onDelete,
+}) {
+  const [form, setForm] = useState(
+      transaction || {
+        id: crypto.randomUUID(),
+        type: "expense",
+        amount: "",
+        description: "",
+        category: categoryOptions.expense[0] || "Other",
+        date: today(),
+        note: "",
+      },
+    ),
+    [error, setError] = useState({});
+  const original = useRef(transaction),
+    initial = useRef(form),
+    remembered = useRef({ [form.type]: form.category });
+  const dirty = JSON.stringify(form) !== JSON.stringify(initial.current);
+  const requestClose = () => {
+    if (dirty) {
+      document.querySelector("dialog .modal-heading .icon-button")?.click();
+    } else onClose();
+  };
+  const change = (key, value) => setForm((f) => ({ ...f, [key]: value }));
+  async function submit(e) {
+    e.preventDefault();
+    const amount = parseEntryAmount(form.amount, currency);
+    const errors = {};
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1e15)
+      errors.amount =
+        "Enter an amount greater than zero, up to 1,000,000,000,000,000.";
+    else if (currency === "VND" && !Number.isInteger(amount))
+      errors.amount = "Use whole đồng amounts (no decimals).";
+    else if (
+      currency !== "VND" &&
+      Math.abs(amount * 100 - Math.round(amount * 100)) > 0.00001
+    )
+      errors.amount = "Use no more than two decimal places.";
+    if (!form.description.trim()) errors.description = "Enter a description.";
+    if (validDate(form.date) !== form.date)
+      errors.date = "Enter a valid date from 1900 through 2200.";
+    setError(errors);
+    if (Object.keys(errors).length) {
+      setTimeout(
+        () => document.querySelector('dialog [aria-invalid="true"]')?.focus(),
+        0,
+      );
+      return;
+    }
+    const another = e.nativeEvent.submitter?.value === "another";
+    const saved = await onSave(
+      {
+        ...form,
+        amount,
+        description: form.description.trim(),
+        note: form.note.trim(),
+      },
+      original.current,
+      { another },
+    );
+    if (saved && another) {
+      const next = {
+        ...form,
+        id: crypto.randomUUID(),
+        amount: "",
+        description: "",
+        note: "",
+      };
+      initial.current = next;
+      setForm(next);
+      setTimeout(() => document.querySelector("dialog input")?.focus(), 0);
+    }
+  }
+  return (
+    <Modal
+      title={transaction ? "Transaction details" : "A new little detail"}
+      onClose={onClose}
+      dirty={dirty}
+    >
+      <p className="modal-description">
+        {transaction
+          ? "Keep your ledger up to date."
+          : "Big or small, it all adds up."}
+      </p>
+      <form onSubmit={submit} noValidate>
+        <div className="type-toggle">
+          {["expense", "income"].map((type) => (
+            <button
+              key={type}
+              type="button"
+              className={form.type === type ? "selected" : ""}
+              aria-pressed={form.type === type}
+              onClick={() =>
+                setForm({
+                  ...form,
+                  type,
+                  category:
+                    ((remembered.current[form.type] = form.category),
+                    remembered.current[type] ||
+                      categoryOptions[type][0] ||
+                      "Other"),
+                })
+              }
+            >
+              {type === "income" ? (
+                <ArrowDownLeft size={17} />
+              ) : (
+                <ArrowUpRight size={17} />
+              )}{" "}
+              {type === "income" ? "Income" : "Expense"}
+            </button>
+          ))}
+        </div>
+        <label className="field">
+          Amount ({currency})
+          <input
+            autoFocus
+            type="text"
+            inputMode="decimal"
+            min={currency === "VND" ? "1" : "0.01"}
+            max="1000000000000000"
+            step={currency === "VND" ? "1" : "0.01"}
+            placeholder="0"
+            required
+            value={form.amount}
+            aria-invalid={!!error.amount}
+            aria-describedby={error.amount ? "amount-error" : undefined}
+            onChange={(e) => change("amount", e.target.value)}
+          />
+          {error.amount && (
+            <span id="amount-error" className="error-text">
+              {error.amount}
+            </span>
+          )}
+          <span className="helper">
+            {currency === "VND"
+              ? "Whole đồng; 1,500,000 or 1.500.000 both work."
+              : "Use a dot for decimals, e.g. 1,234.56."}
+            {parseEntryAmount(form.amount, currency) > 0
+              ? ` ${money(parseEntryAmount(form.amount, currency), currency)}`
+              : ""}
+          </span>
+        </label>
+        <label className="field">
+          Description
+          <input
+            placeholder={
+              form.type === "income"
+                ? "e.g. Monthly salary"
+                : "e.g. Coffee with a friend"
+            }
+            required
+            maxLength="120"
+            value={form.description}
+            aria-invalid={!!error.description}
+            aria-describedby={
+              error.description ? "description-error" : undefined
+            }
+            onChange={(e) => change("description", e.target.value)}
+          />
+          {error.description && (
+            <span id="description-error" className="error-text">
+              {error.description}
+            </span>
+          )}
+        </label>
+        <div className="form-grid">
+          <label className="field">
+            Category
+            <select
+              value={form.category}
+              onChange={(e) => change("category", e.target.value)}
+            >
+              {[...new Set([...categoryOptions[form.type], form.category])].map(
+                (c) => (
+                  <option key={c}>{c}</option>
+                ),
+              )}
+            </select>
+          </label>
+          <label className="field">
+            Date
+            <input
+              type="date"
+              required
+              min="1900-01-01"
+              max="2200-12-31"
+              value={form.date}
+              aria-invalid={!!error.date}
+              aria-describedby={error.date ? "date-error" : undefined}
+              onChange={(e) => change("date", e.target.value)}
+            />
+            {error.date && (
+              <span id="date-error" className="error-text">
+                {error.date}
+              </span>
+            )}
+          </label>
+        </div>
+        <label className="field">
+          Note <span className="optional">optional</span>
+          <textarea
+            maxLength="500"
+            rows="2"
+            placeholder="Anything you’d like to remember?"
+            value={form.note}
+            onChange={(e) => change("note", e.target.value)}
+          />
+        </label>
+        <div className="modal-actions">
+          {transaction ? (
+            <button
+              type="button"
+              className="danger-button"
+              onClick={() => onDelete(transaction.id, original.current)}
+            >
+              <Trash2 size={16} />
+              Delete
+            </button>
+          ) : (
+            <button type="button" className="secondary" onClick={requestClose}>
+              Cancel
+            </button>
+          )}
+          <button className="primary" type="submit">
+            <Check size={16} />
+            {transaction ? "Save changes" : "Add transaction"}
+          </button>
+          {!transaction && (
+            <button className="secondary" type="submit" value="another">
+              Save and add another
+            </button>
+          )}
+        </div>
+      </form>
+    </Modal>
+  );
+}
+function BudgetModal({
+  budget,
+  currency,
+  category,
+  monthName,
+  onSave,
+  onClose,
+  categoryNames = expenseCategories,
+  previousBudget = {},
+}) {
+  const [values, setValues] = useState(budget);
+  const initial = useRef(budget),
+    [errors, setErrors] = useState({});
+  const dirty = JSON.stringify(values) !== JSON.stringify(initial.current);
+  const requestClose = () =>
+    dirty
+      ? document.querySelector("dialog .modal-heading .icon-button")?.click()
+      : onClose();
+  return (
+    <Modal title={`Plan for ${monthName}`} onClose={onClose} dirty={dirty}>
+      <p className="modal-description">
+        Set a monthly limit per category in {currency}. Leave blank to remove a
+        limit.
+      </p>
+      <form
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          const invalid = {};
+          for (const [key, value] of Object.entries(values)) {
+            if (String(value).trim() === "") continue;
+            const n = parseEntryAmount(value, currency);
+            if (n === null || !Number.isFinite(n) || n < 0 || n > 1e15)
+              invalid[key] = "Enter a limit from 0 to 1,000,000,000,000,000.";
+            else if (currency === "VND" && !Number.isInteger(n))
+              invalid[key] = "Use whole đồng amounts.";
+            else if (
+              currency !== "VND" &&
+              Math.abs(n * 100 - Math.round(n * 100)) > 0.00001
+            )
+              invalid[key] = "Use no more than two decimal places.";
+          }
+          setErrors(invalid);
+          if (Object.keys(invalid).length) return;
+          onSave(
+            Object.fromEntries(
+              Object.entries(values)
+                .filter(([, v]) => parseEntryAmount(v, currency) > 0)
+                .map(([k, v]) => [k, parseEntryAmount(v, currency)]),
+            ),
+            initial.current,
+          );
+        }}
+      >
+        <div className="budget-form">
+          {!category && (
+            <div className="copy-budget">
+              <button
+                type="button"
+                className="secondary"
+                disabled={!Object.keys(previousBudget).length}
+                onClick={() => setValues({ ...previousBudget, ...values })}
+              >
+                Copy last month
+              </button>
+              <span className="helper">
+                {Object.keys(previousBudget).length
+                  ? "Fills missing categories; existing limits stay unchanged."
+                  : "No budget was set last month."}
+              </span>
+            </div>
+          )}
+          {(category ? [category] : categoryNames).map((c) => (
+            <label className="budget-field" key={c}>
+              <span>
+                <CategoryIcon category={c} />
+                {c}
+              </span>
+              <input
+                aria-label={`${c} monthly limit`}
+                autoFocus={c === category}
+                type="text"
+                inputMode="decimal"
+                min="0"
+                max="1000000000000000"
+                step={currency === "VND" ? "1" : "0.01"}
+                placeholder="No limit"
+                value={values[c] || ""}
+                aria-invalid={!!errors[c]}
+                onChange={(e) => setValues({ ...values, [c]: e.target.value })}
+              />
+              {errors[c] && <span className="error-text">{errors[c]}</span>}
+            </label>
+          ))}
+        </div>
+        <div className="modal-actions">
+          <button type="button" className="secondary" onClick={requestClose}>
+            Cancel
+          </button>
+          <button className="primary">Save budgets</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+function ImportModal(props) {
+  return <CSVImportModal {...props} Modal={Modal} />;
+}
+createRoot(document.getElementById("root")).render(<App />);
