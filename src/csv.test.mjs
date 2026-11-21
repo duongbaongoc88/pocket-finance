@@ -131,6 +131,30 @@ test("bank references distinguish real repeat purchases and survive backups", ()
     "B01",
   );
 });
+test("bank reference identity survives edits to the amount, date, type and description", () => {
+  const original = {
+    id: "original",
+    date: "2026-11-05",
+    description: "Metro ride",
+    amount: 2.75,
+    type: "expense",
+    reference: "ISO-01",
+  };
+  const edited = {
+    ...original,
+    amount: 3.25,
+    date: "2026-11-06",
+    type: "income",
+    description: "Reconciled ride",
+  };
+  const result = deduplicate([{ ...original, id: "reimported" }], [edited]);
+  assert.equal(result.added.length, 0);
+  assert.equal(result.skipped, 1);
+  assert.equal(
+    deduplicate([{ ...original, reference: "ISO-02" }], [edited]).added.length,
+    1,
+  );
+});
 test("unsupported decoding never imports replacement characters; Unicode BOMs and chosen Windows encoding work", () => {
   assert.throws(
     () => decodeCSV(Uint8Array.from([0x43, 0x61, 0x66, 0xe9])),

@@ -531,7 +531,18 @@ export default function CSVImportModal({
         <button
           className="primary"
           disabled={!canImport}
-          onClick={() => onImport(incoming.map(({ importRow, ...t }) => t))}
+          onClick={() =>
+            onImport(
+              incoming.map(({ importRow, ...t }) => t),
+              new Set(
+                incoming
+                  .filter(
+                    (t) => !skipDuplicates || included.includes(t.importRow),
+                  )
+                  .map((t) => t.id),
+              ),
+            )
+          }
         >
           <Check size={16} />
           Import {incoming.length || ""}{" "}

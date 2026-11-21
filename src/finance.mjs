@@ -330,7 +330,7 @@ export function mapRows(
 }
 export const fingerprint = (t) =>
   t.reference
-    ? JSON.stringify(["ref", t.reference, t.date, t.amount, t.type])
+    ? JSON.stringify(["ref", t.reference.trim()])
     : JSON.stringify([
         t.date,
         t.description.toLowerCase().trim(),

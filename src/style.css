@@ -2801,8 +2801,8 @@ textarea {
 
 .stat-value,
 .budget-summary strong {
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow-wrap: normal;
   min-width: 0;
   max-width: 100%;
 }
@@ -2846,5 +2846,85 @@ textarea {
   .budget-values {
     flex-wrap: wrap;
     gap: 5px;
+  }
+}
+@media (max-width: 360px) {
+  .stats-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .stat-value {
+    font-size: clamp(14px, 4.8vw, 18px);
+    white-space: nowrap;
+    overflow-wrap: normal;
+  }
+  .budget-summary > div {
+    flex-basis: 100%;
+  }
+}
+.stats-grid.has-long-values {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.budget-summary > div {
+  min-width: max-content;
+}
+.budget-summary.has-long-values strong {
+  font-size: clamp(14px, 3.8vw, 22px);
+}
+.money-amount,
+.donut-center strong {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.breakdown-panel .donut-wrap.donut-long-total {
+  margin-bottom: 38px;
+}
+.donut-exact-total {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: clamp(12px, 1vw, 14px);
+  letter-spacing: -0.3px;
+}
+@media (max-width: 1100px) {
+  .stats-grid.has-long-values {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .budget-summary.has-long-values > div {
+    flex-basis: 100%;
+  }
+}
+.notification-stack {
+  position: fixed;
+  bottom: 25px;
+  left: calc(50% + var(--sidebar) / 2);
+  transform: translateX(-50%);
+  width: min(600px, calc(100vw - var(--sidebar) - 32px));
+  max-height: 35vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 100;
+}
+.notification-stack .toast {
+  position: static;
+  transform: none;
+  width: 100%;
+  max-width: 100%;
+}
+.notification-stack .toast > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+.notification-stack .toast button {
+  flex-shrink: 0;
+}
+@media (max-width: 760px) {
+  .notification-stack {
+    left: 50%;
+    bottom: calc(79px + env(safe-area-inset-bottom));
+    width: min(600px, calc(100vw - 30px));
   }
 }

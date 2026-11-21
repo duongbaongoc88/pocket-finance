@@ -68,6 +68,11 @@ import {
   categoryReplacements,
 } from "./categories.mjs";
 import { STORAGE, readState, mergeState, withStorageLock } from "./storage.mjs";
+import {
+  restoreDeletedTransaction,
+  appendImport,
+  undoImport,
+} from "./ledger-actions.mjs";
 import CSVImportModal from "./ImportModal.jsx";
 import "./style.css";
 
@@ -114,6 +119,8 @@ function App() {
     [month, setMonth] = useState(monthKey()),
     [modal, setModalState] = useState(null),
     [notice, setNotice] = useState(null),
+    [undoActions, setUndoActions] = useState([]),
+    [undoBusy, setUndoBusy] = useState(false),
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all"),
     [categoryFilter, setCategoryFilter] = useState("all"),
@@ -138,6 +145,20 @@ function App() {
   }
   storeRef.current = store;
   const fmt = (n, compact = false) => money(n, ledger.currency, compact);
+  const showBudgetBalance = !stats.income && budgetTotal > 0;
+  const budgetBalance = budgetTotal - stats.spending;
+  const primaryValue = stats.income
+    ? fmt(stats.balance)
+    : showBudgetBalance
+      ? fmt(Math.abs(budgetBalance))
+      : "—";
+  const hasLongValues = [
+    primaryValue,
+    fmt(stats.income),
+    fmt(stats.spending),
+    `${stats.rate}%`,
+    fmt(Math.abs(budgetBalance)),
+  ].some((value) => value.length > 12);
   const sorted = ledger.transactions
     .filter((t) => t.date.startsWith(month))
     .sort((a, b) => b.date.localeCompare(a.date));
@@ -147,9 +168,15 @@ function App() {
   );
   useEffect(() => {
     if (!notice || notice.error) return;
-    const t = setTimeout(() => setNotice(null), notice.action ? 15000 : 5500);
+    const t = setTimeout(() => setNotice(null), 5500);
     return () => clearTimeout(t);
   }, [notice]);
+  useEffect(() => {
+    // A dialog must not consume the time available to undo a previous action.
+    if (modal || !undoActions.length) return;
+    const timer = setTimeout(() => setUndoActions([]), 15000);
+    return () => clearTimeout(timer);
+  }, [modal, undoActions]);
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   }, [page]);
@@ -211,7 +238,30 @@ function App() {
     };
   }, []);
   function notify(text, error = false, action = null) {
-    setNotice({ text, error, action });
+    if (action) {
+      setNotice(null);
+      setUndoActions((current) => [
+        ...current,
+        {
+          ...action,
+          id: crypto.randomUUID(),
+          mode: store.mode,
+          text: action.text || text,
+        },
+      ]);
+    } else setNotice({ text, error });
+  }
+  async function runUndo(action) {
+    if (undoBusy) return;
+    setUndoBusy(true);
+    try {
+      if (await action.run())
+        setUndoActions((current) =>
+          current.filter((item) => item.id !== action.id),
+        );
+    } finally {
+      setUndoBusy(false);
+    }
   }
   async function persist(next, options = {}) {
     const base = options.baseOverride || store;
@@ -241,7 +291,9 @@ function App() {
               "Saving is locked to protect unreadable data. Export the original or restore a valid backup first.",
             );
           }
-          merged = mergeState(base, next, latest, options);
+          merged = options.mutateLatest
+            ? mergeState(latest, options.mutateLatest(latest), latest, options)
+            : mergeState(base, next, latest, options);
         }
         const serialized = JSON.stringify(merged);
         localStorage.setItem(STORAGE, serialized);
@@ -266,6 +318,17 @@ function App() {
       return true;
     }
     return false;
+  }
+  async function mutateLatestLedger(mode, mutation) {
+    const current = storeRef.current;
+    return persist(current, {
+      baseOverride: current,
+      mutateLatest: (latest) => ({
+        ...latest,
+        mode: current.mode,
+        [mode]: mutation(latest[mode]),
+      }),
+    });
   }
   async function switchMode(mode) {
     if (await persist({ ...store, mode })) {
@@ -322,6 +385,8 @@ function App() {
   }
   async function removeTransaction(id, original) {
     const deleted = ledger.transactions.find((t) => t.id === id);
+    if (!deleted) return;
+    const originalIds = new Set(ledger.transactions.map((t) => t.id));
     if (original && JSON.stringify(deleted) !== JSON.stringify(original)) {
       notify(
         "This transaction changed in another tab. Reopen it before deleting.",
@@ -342,24 +407,28 @@ function App() {
       setModal(null);
       notify("Transaction deleted", false, {
         label: "Undo",
+        text: `Deleted “${deleted.description}”`,
         run: async () => {
-          const current = storeRef.current;
-          const target = current[mode];
-          if (!target.transactions.some((t) => t.id === deleted.id)) {
-            if (
-              await persist(
-                {
-                  ...current,
-                  [mode]: {
-                    ...target,
-                    transactions: [...target.transactions, deleted],
-                  },
-                },
-                { baseOverride: current },
-              )
-            )
-              notify("Transaction restored");
+          let restored = false;
+          if (
+            await mutateLatestLedger(mode, (target) => {
+              const next = restoreDeletedTransaction(
+                target,
+                deleted,
+                originalIds,
+              );
+              restored = next !== target;
+              return next;
+            })
+          ) {
+            notify(
+              restored
+                ? "Transaction restored"
+                : "This transaction is already in your ledger. Nothing was duplicated.",
+            );
+            return true;
           }
+          return false;
         },
       });
     }
@@ -383,6 +452,7 @@ function App() {
       (await persist(store, { recoverRaw: store.recovery.raw }))
     ) {
       setRecoveryExported(false);
+      setUndoActions([]);
       notify(
         "Recovered ledger saved. Keep the original download for any skipped records.",
       );
@@ -425,8 +495,8 @@ function App() {
       setModal({ type: "restore", data, original: store });
     } catch (e) {
       notify(
-        e.message === "Unexpected end of JSON input"
-          ? "The backup file is incomplete."
+        e instanceof SyntaxError
+          ? "This file isn’t a valid Pocket Finance backup. Choose a JSON backup exported from Settings. Your ledger is unchanged."
           : e.message,
         true,
       );
@@ -621,23 +691,37 @@ function App() {
             )}
             {page === "overview" && (
               <>
-                <section className="stats-grid" aria-label="Monthly summary">
+                <section
+                  className={`stats-grid ${hasLongValues ? "has-long-values" : ""}`}
+                  aria-label="Monthly summary"
+                >
                   <div className="stat-card balance-card">
                     <div className="stat-top">
                       <span>
                         {stats.income
                           ? "Left this month"
-                          : "Income not entered"}
+                          : showBudgetBalance
+                            ? budgetBalance < 0
+                              ? "Over budget this month"
+                              : "Budget left this month"
+                            : "Income not entered"}
                       </span>
                       <Wallet size={19} />
                     </div>
-                    <div className="stat-value">
-                      {stats.income ? fmt(stats.balance) : "—"}
-                    </div>
+                    <div className="stat-value">{primaryValue}</div>
                     <div className="stat-foot">
-                      {stats.income
-                        ? "Income minus expenses"
-                        : `Expenses recorded: ${fmt(stats.spending)}`}{" "}
+                      {stats.income ? (
+                        "Income minus expenses"
+                      ) : showBudgetBalance ? (
+                        "Budget minus all expenses · Income not entered"
+                      ) : (
+                        <>
+                          Expenses recorded:{" "}
+                          <span className="money-amount">
+                            {fmt(stats.spending)}
+                          </span>
+                        </>
+                      )}{" "}
                       <ArrowUpRight size={15} />
                     </div>
                   </div>
@@ -891,7 +975,9 @@ function App() {
             )}
             {page === "budgets" && (
               <>
-                <section className="budget-summary">
+                <section
+                  className={`budget-summary ${hasLongValues || fmt(budgetTotal).length > 12 ? "has-long-values" : ""}`}
+                >
                   <div>
                     <span>Total planned</span>
                     <strong>{fmt(budgetTotal)}</strong>
@@ -1112,26 +1198,50 @@ function App() {
             </button>
           ))}
         </nav>
-        {notice && !(modal && notice.error) && (
-          <div
-            className={`toast ${notice.error ? "toast-error" : ""}`}
-            role={notice.error ? "alert" : "status"}
-          >
-            {notice.error ? <CircleHelp size={18} /> : <Check size={18} />}
-            <span>{notice.text}</span>
-            {notice.action && (
-              <button className="undo-button" onClick={notice.action.run}>
-                {notice.action.label}
-              </button>
-            )}
-            <button
-              aria-label="Dismiss notification"
-              onClick={() => setNotice(null)}
+        <div className="notification-stack">
+          {notice && !(modal && notice.error) && (
+            <div
+              className={`toast ${notice.error ? "toast-error" : ""}`}
+              role={notice.error ? "alert" : "status"}
             >
-              <X size={15} />
-            </button>
-          </div>
-        )}
+              {notice.error ? <CircleHelp size={18} /> : <Check size={18} />}
+              <span>{notice.text}</span>
+              <button
+                aria-label="Dismiss notification"
+                onClick={() => setNotice(null)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+          )}
+          {!modal &&
+            undoActions
+              .filter((action) => action.mode === store.mode)
+              .map((action) => (
+                <div className="toast" role="status" key={action.id}>
+                  <Check size={18} />
+                  <span>{action.text}</span>
+                  <button
+                    className="undo-button"
+                    disabled={undoBusy}
+                    aria-label={`Undo ${action.text}`}
+                    onClick={() => runUndo(action)}
+                  >
+                    {action.label}
+                  </button>
+                  <button
+                    aria-label={`Dismiss undo: ${action.text}`}
+                    onClick={() =>
+                      setUndoActions((current) =>
+                        current.filter((item) => item.id !== action.id),
+                      )
+                    }
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+              ))}
+        </div>
         {modal?.type === "transaction" && (
           <TransactionModal
             transaction={modal.transaction}
@@ -1188,14 +1298,11 @@ function App() {
             existing={ledger.transactions}
             categoryNames={categoryNames}
             onClose={() => setModal(null)}
-            onImport={async (transactions) => {
+            onImport={async (transactions, duplicateOverrides) => {
+              const mode = store.mode;
               if (
-                await update(
-                  {
-                    ...ledger,
-                    transactions: [...ledger.transactions, ...transactions],
-                  },
-                  `${transactions.length} transactions imported`,
+                await mutateLatestLedger(mode, (target) =>
+                  appendImport(target, transactions, duplicateOverrides),
                 )
               ) {
                 if (transactions.length)
@@ -1207,6 +1314,22 @@ function App() {
                       .slice(0, 7),
                   );
                 setModal(null);
+                notify(`${transactions.length} transactions imported`, false, {
+                  label: "Undo",
+                  run: async () => {
+                    if (
+                      await mutateLatestLedger(mode, (target) =>
+                        undoImport(target, transactions),
+                      )
+                    ) {
+                      notify(
+                        "Import undone. Other transactions are unchanged.",
+                      );
+                      return true;
+                    }
+                    return false;
+                  },
+                });
               }
             }}
           />
@@ -1249,6 +1372,9 @@ function App() {
                           },
                     )
                   ) {
+                    setUndoActions((current) =>
+                      current.filter((action) => action.mode !== store.mode),
+                    );
                     setMonth(
                       modal.type === "restore" && modal.data.transactions.length
                         ? modal.data.transactions
@@ -1522,20 +1648,30 @@ function BudgetMeter({ category, limit, spent, fmt }) {
     <div className="budget-meter">
       <div className="budget-label">
         <strong>{category}</strong>
-        <span>{limit ? `${Math.round(percent)}%` : "No limit yet"}</span>
+        <span className="money-amount">
+          {limit ? `${Math.round(percent)}%` : "No limit yet"}
+        </span>
       </div>
       <div className={`progress-track ${percent > 100 ? "over" : ""}`}>
         <span style={{ width: `${Math.min(percent, 100)}%` }} />
       </div>
       <div className="budget-values">
         <span>
-          {fmt(spent)} <span>spent</span>
+          <span className="money-amount">{fmt(spent)}</span> <span>spent</span>
         </span>
-        <span>{limit ? `of ${fmt(limit)}` : "Set a budget"}</span>
+        <span>
+          {limit ? (
+            <>
+              of <span className="money-amount">{fmt(limit)}</span>
+            </>
+          ) : (
+            "Set a budget"
+          )}
+        </span>
       </div>
       {!!limit && (
         <div className={percent > 100 ? "over-budget" : "budget-left"}>
-          {fmt(Math.abs(limit - spent))}{" "}
+          <span className="money-amount">{fmt(Math.abs(limit - spent))}</span>{" "}
           {percent > 100 ? "over budget" : "left"}
         </div>
       )}
@@ -1620,7 +1756,9 @@ function Donut({ spending, total, fmt }) {
   ];
   let offset = 0;
   return (
-    <div className="donut-wrap">
+    <div
+      className={`donut-wrap ${fmt(total).length > 12 ? "donut-long-total" : ""}`}
+    >
       <svg
         viewBox="0 0 200 200"
         role="img"
@@ -1660,9 +1798,12 @@ function Donut({ spending, total, fmt }) {
       </svg>
       <div className="donut-center">
         <span>Total expenses</span>
-        <strong>{fmt(total)}</strong>
+        {fmt(total).length <= 12 && <strong>{fmt(total)}</strong>}
         <small>{spending.length} categories</small>
       </div>
+      {fmt(total).length > 12 && (
+        <strong className="donut-exact-total money-amount">{fmt(total)}</strong>
+      )}
     </div>
   );
 }
