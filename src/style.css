@@ -2396,6 +2396,20 @@ textarea {
 .budget-field > .error-text {
   flex-basis: 100%;
 }
+@media (max-width: 760px) {
+  .budget-form .budget-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .budget-form .budget-field input {
+    width: 100%;
+    min-width: 0;
+  }
+  .budget-form .budget-amount-preview {
+    grid-column: 1;
+  }
+}
 .transaction-row,
 .transaction-table-header {
   grid-template-columns: minmax(160px, 1.7fr) minmax(100px, 1fr) 85px minmax(

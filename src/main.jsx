@@ -132,7 +132,7 @@ function App() {
     [undoActions, setUndoActions] = useState([]),
     [undoExpanded, setUndoExpanded] = useState(false),
     [undoBusy, setUndoBusy] = useState(false),
-    [downloadAnnouncement, setDownloadAnnouncement] = useState(null),
+    [downloadAnnouncements, setDownloadAnnouncements] = useState([]),
     [downloadSpeech, setDownloadSpeech] = useState("\u00a0"),
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all"),
@@ -154,9 +154,11 @@ function App() {
       action.epoch === ledgerEpoch(store, action.mode),
   );
   const latestUndoId = activeUndo[0]?.id;
+  const downloadAnnouncement = downloadAnnouncements[0];
   const observedRaw = useRef(undefined);
   const notificationStack = useRef(null);
   const mainArea = useRef(null);
+  const previousPage = useRef(page);
   const undoList = useRef(null);
   const undoFocusRestore = useRef(null);
   const undoPending = useRef(false);
@@ -210,16 +212,26 @@ function App() {
     setUndoExpanded(false);
   }, [store.mode, page, month]);
   useEffect(() => {
-    // Keep a non-collapsible text node alive between requests. Removing it
-    // makes Chromium expose a new static leaf that Orca can ignore; changing
-    // this existing text also separates otherwise identical announcements.
+    // Queue every accepted request rather than debouncing rapid clicks.
+    // Keep the existing text node and give assistive technology time to
+    // observe each message before the blank gap for the next one.
     setDownloadSpeech("\u00a0");
     if (!downloadAnnouncement) return;
     const timer = setTimeout(
       () => setDownloadSpeech(downloadAnnouncement.text),
       250,
     );
-    return () => clearTimeout(timer);
+    const advance = setTimeout(
+      () =>
+        setDownloadAnnouncements((queue) =>
+          queue.filter((item) => item.id !== downloadAnnouncement.id),
+        ),
+      1500,
+    );
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(advance);
+    };
   }, [downloadAnnouncement]);
   useLayoutEffect(() => {
     const pending = undoFocusRestore.current;
@@ -249,8 +261,14 @@ function App() {
       return valid.length === current.length ? current : valid;
     });
   }, [store.recovery, store.ledgerEpochs?.personal, store.ledgerEpochs?.demo]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mainArea.current?.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    if (
+      previousPage.current !== page &&
+      document.activeElement === document.body
+    )
+      mainArea.current?.querySelector("h1")?.focus({ preventScroll: true });
+    previousPage.current = page;
   }, [page]);
   useEffect(() => {
     let frame;
@@ -668,7 +686,10 @@ function App() {
     // Anchor downloads cannot report whether the user saved or canceled.
     // Never claim completion or unlock recovery based on the request alone.
     const text = `${label} download requested. Check that the file was saved.`;
-    setDownloadAnnouncement({ text });
+    setDownloadAnnouncements((queue) => [
+      ...queue,
+      { id: crypto.randomUUID(), text },
+    ]);
     setNotice({
       text,
       error: false,
@@ -769,7 +790,8 @@ function App() {
             </button>
           </div>
         </aside>
-        <div className="main-area" ref={mainArea}>
+        {/* A fresh scroll viewport cancels the previous page's native End/kinetic scroll. */}
+        <div className="main-area" ref={mainArea} key={page}>
           <header className="topbar">
             <div className="breadcrumb">
               My workspace <span>/</span>
@@ -846,7 +868,7 @@ function App() {
             <div className="page-heading">
               <div>
                 <div className="eyebrow">YOUR MONEY, A LITTLE CLEARER</div>
-                <h1>
+                <h1 tabIndex={-1}>
                   {page === "overview"
                     ? "The bigger picture."
                     : page === "transactions"
@@ -1587,22 +1609,26 @@ function App() {
                       .slice(0, 7),
                   );
                 setModal(null);
-                notify(`${transactions.length} transactions imported`, false, {
-                  label: "Undo",
-                  run: async () => {
-                    if (
-                      await mutateLatestLedger(mode, (target) =>
-                        undoImport(target, transactions),
-                      )
-                    ) {
-                      notify(
-                        "Import undone. Other transactions are unchanged.",
-                      );
-                      return true;
-                    }
-                    return false;
+                notify(
+                  `${transactions.length} ${transactions.length === 1 ? "transaction" : "transactions"} imported`,
+                  false,
+                  {
+                    label: "Undo",
+                    run: async () => {
+                      if (
+                        await mutateLatestLedger(mode, (target) =>
+                          undoImport(target, transactions),
+                        )
+                      ) {
+                        notify(
+                          "Import undone. Other transactions are unchanged.",
+                        );
+                        return true;
+                      }
+                      return false;
+                    },
                   },
-                });
+                );
               }
             }}
           />
