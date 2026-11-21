@@ -1294,6 +1294,7 @@ textarea {
   text-align: right;
 }
 .budget-field > .budget-amount-preview {
+  flex-basis: 100%;
   grid-column: 2;
   justify-content: flex-end;
   font-size: 12px;
