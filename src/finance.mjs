@@ -208,6 +208,7 @@ export function guessMapping(headers) {
     category: match([/^category$/]),
     currency: match([/^currency$/, /loại tiền/]),
     reference: match([/^reference$/, /transaction.?id/, /reference.?number/]),
+    note: match([/^notes?$/, /^memo$/, /ghi chú/]),
   };
 }
 export function mapRows(
@@ -318,7 +319,7 @@ export function mapRows(
       type,
       amount: Math.abs(amount),
       category,
-      note: "",
+      note: String(row[mapping.note] ?? "").slice(0, 500),
       importRow: index + headerRow + 1,
       ...(mapping.reference && row[mapping.reference]
         ? { reference: String(row[mapping.reference]).trim().slice(0, 200) }

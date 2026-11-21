@@ -1,4 +1,8 @@
-import { categoryList, categoryType } from "./finance.mjs";
+import { categoryList, categoryType, categoriesForType } from "./finance.mjs";
+export const categoryReplacements = (ledger, name) =>
+  categoriesForType(ledger, categoryType(ledger, name)).filter(
+    (c) => c !== name,
+  );
 export function addCategory(ledger, name, type = "expense") {
   name = name.trim();
   if (Object.hasOwn(Object.prototype, name))
@@ -34,6 +38,10 @@ export function changeCategory(
     throw new Error("This category no longer exists.");
   if (remove && !names.includes(newName))
     throw new Error("Choose an existing replacement category.");
+  if (remove && !categoryReplacements(ledger, oldName).includes(newName))
+    throw new Error(
+      "Choose a replacement with the same income/expense type, or Other.",
+    );
   if (!newName || newName.length > 40)
     throw new Error("Use a category name from 1 to 40 characters.");
   if (

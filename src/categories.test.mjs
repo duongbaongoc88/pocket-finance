@@ -6,7 +6,28 @@ import {
   categoriesForType,
   parseEntryAmount,
 } from "./finance.mjs";
-import { addCategory, changeCategory } from "./categories.mjs";
+import {
+  addCategory,
+  changeCategory,
+  categoryReplacements,
+} from "./categories.mjs";
+test("category replacement keeps income and expense types separate with Other as universal fallback", () => {
+  const ledger = addCategory(emptyLedger(), "Lunch out", "expense");
+  assert.ok(!categoryReplacements(ledger, "Lunch out").includes("Salary"));
+  assert.ok(
+    categoryReplacements(ledger, "Lunch out").includes("Food & drinks"),
+  );
+  assert.ok(!categoryReplacements(ledger, "Salary").includes("Food & drinks"));
+  assert.ok(categoryReplacements(ledger, "Salary").includes("Other"));
+  assert.throws(
+    () => changeCategory(ledger, "Lunch out", "Salary", { remove: true }),
+    /same income\/expense type/,
+  );
+  assert.throws(
+    () => changeCategory(ledger, "Lunch out", "Lunch out", { remove: true }),
+    /same income\/expense type/,
+  );
+});
 test("custom categories retain type through backup validation and renaming", () => {
   let ledger = addCategory(emptyLedger(), "Bonus", "income");
   ledger = validateLedger(changeCategory(ledger, "Bonus", "Quarterly bonus"));

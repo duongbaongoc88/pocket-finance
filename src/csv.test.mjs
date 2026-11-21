@@ -8,8 +8,35 @@ import {
   deduplicate,
   validateLedger,
   emptyLedger,
+  toCSV,
 } from "./finance.mjs";
 import { importCurrencies, dateWarnings, dateOrderError } from "./csv.mjs";
+test("CSV export/import preserves multiline quoted Vietnamese notes and bank references", () => {
+  const original = {
+    id: "a",
+    date: "2026-11-01",
+    description: "Coffee",
+    amount: 90000,
+    type: "expense",
+    category: "Food & drinks",
+    note: 'Receipt paid cash\nHóa đơn, "cà phê"',
+    reference: "REF-A",
+  };
+  const parsed = readCSV(toCSV([original])),
+    mapping = guessMapping(parsed.headers),
+    result = mapRows(parsed.rows, mapping, { currency: "VND" });
+  assert.equal(mapping.note, "note");
+  assert.equal(result.invalid.length, 0);
+  assert.equal(result.valid[0].note, original.note);
+  assert.equal(result.valid[0].reference, original.reference);
+  const bank = readCSV(
+    "Date,Description,Amount,Memo\n2026-11-01,Receipt,-5,Paid cash",
+  );
+  assert.equal(
+    mapRows(bank.rows, guessMapping(bank.headers)).valid[0].note,
+    "Paid cash",
+  );
+});
 test("US statement currency and ambiguous dates are explicit, not silently assumed", () => {
   const source = readCSV(
     'Date,Description,Amount,Currency\n11/04/2026,Café,"($1,234.56)",USD\n11/14/2026,Pay,2500,USD',

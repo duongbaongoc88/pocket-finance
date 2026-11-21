@@ -232,6 +232,7 @@ export default function CSVImportModal({
               ["category", "Category (optional)"],
               ["currency", "Statement currency column"],
               ["reference", "Bank reference / transaction ID"],
+              ["note", "Note / memo (optional)"],
             ].map(([key, label]) => (
               <label className="field" key={key}>
                 {label}
@@ -432,6 +433,11 @@ export default function CSVImportModal({
                             {t.category}
                             {t.reference ? " · Ref " + t.reference : ""}
                           </small>
+                          {t.note && (
+                            <small className="import-note">
+                              Note: {t.note}
+                            </small>
+                          )}
                           {duplicateRows.has(t.importRow) && skipDuplicates && (
                             <label>
                               <input

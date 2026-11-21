@@ -62,7 +62,11 @@ import {
   categoriesForType,
   parseEntryAmount,
 } from "./finance.mjs";
-import { addCategory, changeCategory } from "./categories.mjs";
+import {
+  addCategory,
+  changeCategory,
+  categoryReplacements,
+} from "./categories.mjs";
 import { STORAGE, readState, mergeState, withStorageLock } from "./storage.mjs";
 import CSVImportModal from "./ImportModal.jsx";
 import "./style.css";
@@ -689,9 +693,11 @@ function App() {
                         </span>
                         {!sorted.length
                           ? "Add your first transaction to see your monthly rhythm."
-                          : stats.balance >= 0
-                            ? "You’re spending less than you earn."
-                            : "Your spending is ahead of your income."}
+                          : !stats.income
+                            ? "Expenses recorded. Add income when you’re ready to see your balance."
+                            : stats.balance >= 0
+                              ? "You’re spending less than you earn."
+                              : "Your spending is ahead of your income."}
                       </span>
                       <strong>
                         {stats.income ? `${stats.rate}% kept` : "Keep tracking"}
@@ -1336,11 +1342,9 @@ function CategoryManager({ ledger, onSave }) {
                       value={replacement}
                       onChange={(e) => setReplacement(e.target.value)}
                     >
-                      {names
-                        .filter((n) => n !== c)
-                        .map((n) => (
-                          <option key={n}>{n}</option>
-                        ))}
+                      {categoryReplacements(ledger, c).map((n) => (
+                        <option key={n}>{n}</option>
+                      ))}
                     </select>
                   </>
                 ) : (
@@ -2132,10 +2136,34 @@ function BudgetModal({
                 max="1000000000000000"
                 step={currency === "VND" ? "1" : "0.01"}
                 placeholder="No limit"
-                value={values[c] || ""}
+                value={
+                  typeof values[c] === "number"
+                    ? new Intl.NumberFormat("en-US", {
+                        maximumFractionDigits: currency === "VND" ? 0 : 2,
+                      }).format(values[c])
+                    : (values[c] ?? "")
+                }
                 aria-invalid={!!errors[c]}
                 onChange={(e) => setValues({ ...values, [c]: e.target.value })}
+                onBlur={() => {
+                  const n = parseEntryAmount(values[c], currency);
+                  if (
+                    n !== null &&
+                    n >= 0 &&
+                    (currency !== "VND" || Number.isInteger(n))
+                  )
+                    setValues((current) => ({ ...current, [c]: n }));
+                }}
               />
+              {String(values[c] ?? "").trim() &&
+                parseEntryAmount(values[c], currency) !== null &&
+                parseEntryAmount(values[c], currency) >= 0 &&
+                (currency !== "VND" ||
+                  Number.isInteger(parseEntryAmount(values[c], currency))) && (
+                  <span className="budget-amount-preview helper">
+                    {money(parseEntryAmount(values[c], currency), currency)}
+                  </span>
+                )}
               {errors[c] && <span className="error-text">{errors[c]}</span>}
             </label>
           ))}
