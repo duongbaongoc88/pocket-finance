@@ -121,6 +121,7 @@ function App() {
     [modal, setModalState] = useState(null),
     [notice, setNotice] = useState(null),
     [undoActions, setUndoActions] = useState([]),
+    [undoExpanded, setUndoExpanded] = useState(false),
     [undoBusy, setUndoBusy] = useState(false),
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all"),
@@ -134,6 +135,8 @@ function App() {
     budgetTotal = Object.values(budget).reduce((a, b) => a + b, 0);
   const categoryNames = categoryList(ledger),
     expenseNames = budgetCategories(ledger);
+  const activeUndo = undoActions.filter((action) => action.mode === store.mode);
+  const latestUndoId = activeUndo[0]?.id;
   const observedRaw = useRef(undefined);
   const notificationStack = useRef(null);
   const deletePending = useRef(new Set());
@@ -174,15 +177,14 @@ function App() {
     const t = setTimeout(() => setNotice(null), 5500);
     return () => clearTimeout(t);
   }, [notice]);
-  useEffect(() => {
-    // A dialog must not consume the time available to undo a previous action.
-    if (modal || !undoActions.length) return;
-    const timer = setTimeout(() => setUndoActions([]), 15000);
-    return () => clearTimeout(timer);
-  }, [modal, undoActions]);
+  // Undo belongs to this page session, not a countdown. Checking another tab
+  // or app must not silently discard the chance to restore a transaction.
   useEffect(() => {
     if (notificationStack.current) notificationStack.current.scrollTop = 0;
-  }, [notice, undoActions]);
+  }, [notice?.error, latestUndoId, undoExpanded]);
+  useEffect(() => {
+    setUndoExpanded(false);
+  }, [store.mode]);
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   }, [page]);
@@ -264,6 +266,7 @@ function App() {
   function notify(text, error = false, action = null) {
     if (action) {
       setNotice(null);
+      setUndoExpanded(false);
       setUndoActions((current) => [
         {
           ...action,
@@ -1251,33 +1254,56 @@ function App() {
               </button>
             </div>
           )}
-          {!modal &&
-            undoActions
-              .filter((action) => action.mode === store.mode)
-              .map((action) => (
-                <div className="toast" role="status" key={action.id}>
-                  <Check size={18} />
-                  <span>{action.text}</span>
-                  <button
-                    className="undo-button"
-                    disabled={undoBusy}
-                    aria-label={`Undo ${action.text}`}
-                    onClick={() => runUndo(action)}
+          {!modal && activeUndo.length > 1 && (
+            <button
+              type="button"
+              className="undo-history-toggle"
+              aria-expanded={undoExpanded}
+              aria-controls="undo-action-list"
+              onClick={() => setUndoExpanded((current) => !current)}
+            >
+              {undoExpanded
+                ? "Show latest only"
+                : `Show ${activeUndo.length - 1} earlier Undo ${activeUndo.length === 2 ? "action" : "actions"}`}
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          )}
+          {!modal && (
+            <div className="undo-action-list" id="undo-action-list">
+              {activeUndo
+                .slice(0, undoExpanded ? activeUndo.length : 1)
+                .map((action, index) => (
+                  <div
+                    className="toast toast-undo"
+                    role={index === 0 ? "status" : undefined}
+                    key={action.id}
                   >
-                    {action.label}
-                  </button>
-                  <button
-                    aria-label={`Dismiss undo: ${action.text}`}
-                    onClick={() =>
-                      setUndoActions((current) =>
-                        current.filter((item) => item.id !== action.id),
-                      )
-                    }
-                  >
-                    <X size={15} />
-                  </button>
-                </div>
-              ))}
+                    <Check size={18} />
+                    <span className="undo-message" title={action.text}>
+                      {action.text}
+                    </span>
+                    <button
+                      className="undo-button"
+                      disabled={undoBusy}
+                      aria-label={`Undo ${action.text}`}
+                      onClick={() => runUndo(action)}
+                    >
+                      {action.label}
+                    </button>
+                    <button
+                      aria-label={`Dismiss undo: ${action.text}`}
+                      onClick={() =>
+                        setUndoActions((current) =>
+                          current.filter((item) => item.id !== action.id),
+                        )
+                      }
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                ))}
+            </div>
+          )}
         </div>
         {modal?.type === "transaction" && (
           <TransactionModal

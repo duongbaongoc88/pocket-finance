@@ -2776,6 +2776,7 @@ textarea {
   .mobile-nav,
   .page-footer,
   .request-link,
+  .notification-stack,
   .toast,
   .text-button,
   .period-row,
@@ -2917,6 +2918,7 @@ textarea {
   transform: none;
   width: 100%;
   max-width: 100%;
+  flex-shrink: 0;
 }
 .notification-stack .toast > span {
   min-width: 0;
@@ -2925,6 +2927,44 @@ textarea {
 }
 .notification-stack .toast button {
   flex-shrink: 0;
+  min-height: 44px;
+  min-width: 36px;
+}
+.undo-action-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.undo-action-list:empty {
+  display: none;
+}
+.toast-undo .undo-message {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.undo-history-toggle {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 8px 12px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 12px;
+  font-weight: 600;
+}
+.undo-history-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
 }
 @media (max-width: 760px) {
   .notification-stack {
