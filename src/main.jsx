@@ -132,7 +132,7 @@ function App() {
     [undoExpanded, setUndoExpanded] = useState(false),
     [undoBusy, setUndoBusy] = useState(false),
     [downloadAnnouncement, setDownloadAnnouncement] = useState(null),
-    [downloadSpeech, setDownloadSpeech] = useState(""),
+    [downloadSpeech, setDownloadSpeech] = useState("\u00a0"),
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all"),
     [categoryFilter, setCategoryFilter] = useState("all"),
@@ -207,13 +207,14 @@ function App() {
     setUndoExpanded(false);
   }, [store.mode, page, month]);
   useEffect(() => {
-    // A persistent live region must first change to empty, then receive the
-    // message again: identical consecutive downloads are distinct events.
-    setDownloadSpeech("");
+    // Keep a non-collapsible text node alive between requests. Removing it
+    // makes Chromium expose a new static leaf that Orca can ignore; changing
+    // this existing text also separates otherwise identical announcements.
+    setDownloadSpeech("\u00a0");
     if (!downloadAnnouncement) return;
     const timer = setTimeout(
       () => setDownloadSpeech(downloadAnnouncement.text),
-      100,
+      250,
     );
     return () => clearTimeout(timer);
   }, [downloadAnnouncement]);
@@ -375,16 +376,20 @@ function App() {
     else if (rect.bottom > viewport.bottom - 4)
       list.scrollTop += rect.bottom - viewport.bottom + 4;
   }
-  function editTransaction(transaction, event) {
+  function editTransaction(transaction) {
+    setModal({ type: "transaction", transaction });
+  }
+  function guardDeleteRepeat(event) {
     const guard = deleteTapGuard.current;
     if (
       event?.detail > 0 &&
       guard &&
       performance.now() < guard.until &&
       Math.hypot(event.clientX - guard.x, event.clientY - guard.y) < 24
-    )
-      return;
-    setModal({ type: "transaction", transaction });
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
   }
   async function persist(next, options = {}) {
     const base = options.baseOverride || store;
@@ -679,7 +684,7 @@ function App() {
   };
   return (
     <DialogFocus.Provider value={{ focus: modalFocus, notice }}>
-      <div className="app-shell">
+      <div className="app-shell" onClickCapture={guardDeleteRepeat}>
         <aside className="sidebar">
           <a
             className="brand"
@@ -1825,7 +1830,7 @@ function TransactionList({ list, fmt, onEdit, full = false }) {
             <button
               className="transaction-row"
               key={t.id}
-              onClick={(event) => onEdit(t, event)}
+              onClick={() => onEdit(t)}
               aria-label={`Edit ${t.description}`}
             >
               <span className="transaction-name">
