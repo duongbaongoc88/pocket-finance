@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { emptyLedger, categoryList } from "./finance.mjs";
-import { readState, mergeState } from "./storage.mjs";
+import {
+  readState,
+  mergeState,
+  ledgerEpoch,
+  resetLedgerEpochs,
+  assertLedgerEpoch,
+} from "./storage.mjs";
+import { restoreDeletedTransaction, undoImport } from "./ledger-actions.mjs";
 const t = (id, description = id) => ({
   id,
   description,
@@ -96,4 +103,117 @@ test("restore conflicts with concurrent changes, not silently replacing them", (
     () => mergeState(s, next, latest, { replaceMode: "personal" }),
     /another tab/,
   );
+});
+test("cross-tab clear and restore invalidate old delete and import Undo without changing the replacement", () => {
+  const before = state(),
+    deleted = t("deleted"),
+    imported = t("imported");
+  before.personal.transactions = [imported];
+  const oldEpoch = ledgerEpoch(before, "personal");
+  for (const transactions of [[], [t("backup-only")], [imported]]) {
+    const next = structuredClone(before);
+    next.personal = { ...emptyLedger(), transactions };
+    const saved = readState(
+      JSON.stringify(
+        mergeState(before, next, before, { replaceMode: "personal" }),
+      ),
+    );
+    const untouched = JSON.stringify(saved);
+    for (const undo of [
+      (ledger) =>
+        restoreDeletedTransaction(
+          ledger,
+          deleted,
+          new Set([deleted.id, imported.id]),
+        ),
+      (ledger) => undoImport(ledger, [imported]),
+    ]) {
+      assert.throws(() => {
+        assertLedgerEpoch(saved, "personal", oldEpoch);
+        saved.personal = undo(saved.personal);
+      }, /cleared, restored, or recovered/);
+      assert.equal(JSON.stringify(saved), untouched);
+    }
+    // The other ledger's actions are independent of the replacement.
+    assert.doesNotThrow(() =>
+      assertLedgerEpoch(saved, "demo", ledgerEpoch(before, "demo")),
+    );
+  }
+});
+test("even replacing an identical empty ledger rotates its identity and rejects stale drafts", () => {
+  const base = state();
+  const cleared = mergeState(base, structuredClone(base), base, {
+    replaceMode: "personal",
+  });
+  const again = mergeState(cleared, structuredClone(cleared), cleared, {
+    replaceMode: "personal",
+  });
+  assert.notEqual(
+    ledgerEpoch(base, "personal"),
+    ledgerEpoch(cleared, "personal"),
+  );
+  assert.notEqual(
+    ledgerEpoch(cleared, "personal"),
+    ledgerEpoch(again, "personal"),
+  );
+  const stale = structuredClone(base);
+  stale.personal.transactions.push(t("stale-addition"));
+  assert.throws(() => mergeState(base, stale, cleared), /another tab/);
+  assert.throws(
+    () => mergeState(base, base, cleared, { replaceMode: "personal" }),
+    /another tab/,
+  );
+  const other = structuredClone(base);
+  other.demo.transactions.push(t("demo-addition"));
+  const independent = mergeState(base, other, cleared);
+  assert.deepEqual(independent.personal, cleared.personal);
+  assert.equal(independent.demo.transactions[0].id, "demo-addition");
+  assert.equal(
+    ledgerEpoch(independent, "personal"),
+    ledgerEpoch(cleared, "personal"),
+  );
+});
+test("ordinary cross-tab changes preserve Undo identity and safe restore behavior", () => {
+  const base = resetLedgerEpochs(state()),
+    next = structuredClone(base);
+  next.personal.transactions.push(t("unrelated"));
+  next.personal.currency = "USD";
+  const saved = readState(JSON.stringify(mergeState(base, next, base)));
+  assert.doesNotThrow(() =>
+    assertLedgerEpoch(saved, "personal", ledgerEpoch(base, "personal")),
+  );
+  const restored = restoreDeletedTransaction(
+    saved.personal,
+    t("deleted"),
+    new Set(["deleted"]),
+  );
+  assert.deepEqual(
+    restored.transactions.map((row) => row.id),
+    ["unrelated", "deleted"],
+  );
+  assert.equal(restored.currency, "USD");
+  assert.deepEqual(saved.ledgerEpochs, base.ledgerEpochs);
+});
+test("recovery replaces both ledger identities without changing financial data or backup shape", () => {
+  const base = resetLedgerEpochs(state());
+  const recovered = resetLedgerEpochs(base);
+  for (const mode of ["personal", "demo"]) {
+    assert.throws(
+      () => assertLedgerEpoch(recovered, mode, ledgerEpoch(base, mode)),
+      /no longer available/,
+    );
+    assert.deepEqual(recovered[mode], base[mode]);
+    assert.equal(Object.hasOwn(recovered[mode], "ledgerEpochs"), false);
+  }
+});
+test("unreadable ledger identities stay read-only with the original intact", () => {
+  for (const ledgerEpochs of [null, [], {}, { personal: 42, demo: "legacy" }]) {
+    const raw = JSON.stringify({ ...state(), ledgerEpochs });
+    const result = readState(raw);
+    assert.equal(result.recovery.raw, raw);
+    assert.throws(
+      () => assertLedgerEpoch(result, "personal", "legacy"),
+      /no longer available/,
+    );
+  }
 });

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowDownLeft,
@@ -68,7 +68,15 @@ import {
   changeCategory,
   categoryReplacements,
 } from "./categories.mjs";
-import { STORAGE, readState, mergeState, withStorageLock } from "./storage.mjs";
+import {
+  STORAGE,
+  readState,
+  mergeState,
+  withStorageLock,
+  ledgerEpoch,
+  resetLedgerEpochs,
+  assertLedgerEpoch,
+} from "./storage.mjs";
 import {
   restoreDeletedTransaction,
   appendImport,
@@ -123,6 +131,8 @@ function App() {
     [undoActions, setUndoActions] = useState([]),
     [undoExpanded, setUndoExpanded] = useState(false),
     [undoBusy, setUndoBusy] = useState(false),
+    [downloadAnnouncement, setDownloadAnnouncement] = useState(null),
+    [downloadSpeech, setDownloadSpeech] = useState(""),
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all"),
     [categoryFilter, setCategoryFilter] = useState("all"),
@@ -136,11 +146,21 @@ function App() {
     budgetTotal = Object.values(budget).reduce((a, b) => a + b, 0);
   const categoryNames = categoryList(ledger),
     expenseNames = budgetCategories(ledger);
-  const activeUndo = undoActions.filter((action) => action.mode === store.mode);
+  const activeUndo = undoActions.filter(
+    (action) =>
+      !store.recovery &&
+      action.mode === store.mode &&
+      action.epoch === ledgerEpoch(store, action.mode),
+  );
   const latestUndoId = activeUndo[0]?.id;
   const observedRaw = useRef(undefined);
   const notificationStack = useRef(null);
+  const mainArea = useRef(null);
+  const undoList = useRef(null);
+  const undoFocusRestore = useRef(null);
+  const undoPending = useRef(false);
   const deletePending = useRef(new Set());
+  const deleteTapGuard = useRef(null);
   const storeRef = useRef(store);
   const modalFocus = useRef(null);
   function setModal(next) {
@@ -180,14 +200,53 @@ function App() {
   }, [notice]);
   // Undo belongs to this page session, not a countdown. Checking another tab
   // or app must not silently discard the chance to restore a transaction.
-  useEffect(() => {
-    if (notificationStack.current) notificationStack.current.scrollTop = 0;
-  }, [notice?.error, latestUndoId, undoExpanded]);
+  useLayoutEffect(() => {
+    if (undoList.current) undoList.current.scrollTop = 0;
+  }, [latestUndoId, undoExpanded]);
   useEffect(() => {
     setUndoExpanded(false);
-  }, [store.mode]);
+  }, [store.mode, page, month]);
   useEffect(() => {
-    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    // A persistent live region must first change to empty, then receive the
+    // message again: identical consecutive downloads are distinct events.
+    setDownloadSpeech("");
+    if (!downloadAnnouncement) return;
+    const timer = setTimeout(
+      () => setDownloadSpeech(downloadAnnouncement.text),
+      100,
+    );
+    return () => clearTimeout(timer);
+  }, [downloadAnnouncement]);
+  useLayoutEffect(() => {
+    const pending = undoFocusRestore.current;
+    undoFocusRestore.current = null;
+    if (
+      pending &&
+      (document.activeElement === document.body ||
+        document.activeElement === pending.origin)
+    ) {
+      const target =
+        (pending.id &&
+          undoList.current?.querySelector(
+            `[data-undo-id="${pending.id}"] .${pending.control}`,
+          )) ||
+        notificationStack.current?.querySelector("button") ||
+        document.querySelector(".heading-actions button,.profile");
+      target?.focus({ preventScroll: true });
+    }
+    revealUndoFocus(document.activeElement);
+  });
+  useEffect(() => {
+    setUndoActions((current) => {
+      const valid = current.filter(
+        (action) =>
+          !store.recovery && action.epoch === ledgerEpoch(store, action.mode),
+      );
+      return valid.length === current.length ? current : valid;
+    });
+  }, [store.recovery, store.ledgerEpochs?.personal, store.ledgerEpochs?.demo]);
+  useEffect(() => {
+    mainArea.current?.scrollTo({ top: 0, left: 0, behavior: "instant" });
   }, [page]);
   useEffect(() => {
     let frame;
@@ -195,46 +254,38 @@ function App() {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const target = event.target,
-          nav = document.querySelector(".mobile-nav");
+          area = mainArea.current;
         if (
           !(target instanceof HTMLElement) ||
           target !== document.activeElement ||
           target === document.body ||
-          target.closest("dialog,.mobile-nav,.notification-stack") ||
-          !nav ||
-          getComputedStyle(nav).position !== "fixed"
+          !area?.contains(target) ||
+          target.closest("dialog")
         )
           return;
-        let bottom = nav.getBoundingClientRect().top;
         const rect = target.getBoundingClientRect(),
-          notices = notificationStack.current?.getBoundingClientRect();
-        if (
-          notices?.height &&
-          rect.right > notices.left &&
-          rect.left < notices.right
-        )
-          bottom = Math.min(bottom, notices.top);
-        if (rect.bottom > bottom - 12)
-          window.scrollBy({
-            top: rect.bottom - bottom + 12,
+          viewport = area.getBoundingClientRect();
+        if (rect.bottom > viewport.bottom - 12)
+          area.scrollBy({
+            top: rect.bottom - viewport.bottom + 12,
+            behavior: "instant",
+          });
+        else if (rect.top < viewport.top + 12)
+          area.scrollBy({
+            top: rect.top - viewport.top - 12,
             behavior: "instant",
           });
       });
     };
     const observer = new ResizeObserver(() => {
-      document.documentElement.style.setProperty(
-        "--notification-clearance",
-        `${notificationStack.current?.getBoundingClientRect().height || 0}px`,
-      );
       reveal({ target: document.activeElement });
     });
-    if (notificationStack.current) observer.observe(notificationStack.current);
+    if (mainArea.current) observer.observe(mainArea.current);
     document.addEventListener("focusin", reveal);
     return () => {
       document.removeEventListener("focusin", reveal);
       cancelAnimationFrame(frame);
       observer.disconnect();
-      document.documentElement.style.removeProperty("--notification-clearance");
     };
   }, []);
   useEffect(() => {
@@ -250,6 +301,7 @@ function App() {
         if (raw === observedRaw.current) return;
         observedRaw.current = raw;
         const incoming = readState(raw);
+        if (raw === null) setUndoActions([]);
         setStore((current) => ({ ...incoming, mode: current.mode }));
         setRecoveryDownloadRequested(false);
         setRecoveryExported(false);
@@ -274,6 +326,7 @@ function App() {
           ...action,
           id: crypto.randomUUID(),
           mode: store.mode,
+          epoch: ledgerEpoch(store, store.mode),
           text: action.text || text,
         },
         ...current,
@@ -281,16 +334,57 @@ function App() {
     } else setNotice({ text, error });
   }
   async function runUndo(action) {
-    if (undoBusy) return;
+    if (undoPending.current) return;
+    undoPending.current = true;
     setUndoBusy(true);
     try {
-      if (await action.run())
-        setUndoActions((current) =>
-          current.filter((item) => item.id !== action.id),
-        );
+      if (await action.run()) removeUndoAction(action.id);
     } finally {
+      undoPending.current = false;
       setUndoBusy(false);
     }
+  }
+  function removeUndoAction(id) {
+    const origin = document.activeElement;
+    if (origin?.closest("[data-undo-id]")?.dataset.undoId === id) {
+      const index = activeUndo.findIndex((action) => action.id === id);
+      const adjacent = activeUndo[index + 1] || activeUndo[index - 1];
+      undoFocusRestore.current = {
+        origin,
+        id: adjacent?.id,
+        control: origin.classList.contains("undo-button")
+          ? "undo-button"
+          : "undo-dismiss",
+      };
+    }
+    setUndoActions((current) => current.filter((action) => action.id !== id));
+  }
+  function revealUndoFocus(target) {
+    const list = undoList.current;
+    if (!(target instanceof HTMLElement) || !list?.contains(target)) return;
+    const viewport = list.getBoundingClientRect();
+    const row =
+      target.closest(".toast")?.getBoundingClientRect() ||
+      target.getBoundingClientRect();
+    const rect =
+      row.height <= list.clientHeight - 8
+        ? row
+        : target.getBoundingClientRect();
+    if (rect.top < viewport.top + 4)
+      list.scrollTop += rect.top - viewport.top - 4;
+    else if (rect.bottom > viewport.bottom - 4)
+      list.scrollTop += rect.bottom - viewport.bottom + 4;
+  }
+  function editTransaction(transaction, event) {
+    const guard = deleteTapGuard.current;
+    if (
+      event?.detail > 0 &&
+      guard &&
+      performance.now() < guard.until &&
+      Math.hypot(event.clientX - guard.x, event.clientY - guard.y) < 24
+    )
+      return;
+    setModal({ type: "transaction", transaction });
   }
   async function persist(next, options = {}) {
     const base = options.baseOverride || store;
@@ -301,18 +395,22 @@ function App() {
           ? readState(raw)
           : observedRaw.current === null
             ? base
-            : { mode: base.mode, personal: emptyLedger(), demo: emptyLedger() };
+            : resetLedgerEpochs({
+                mode: base.mode,
+                personal: emptyLedger(),
+                demo: emptyLedger(),
+              });
         let merged;
         if (options.recoverRaw !== undefined) {
           if (raw !== options.recoverRaw)
             throw new Error(
               "Saved data changed in another tab. Review the latest data before recovering.",
             );
-          merged = {
+          merged = resetLedgerEpochs({
             mode: next.mode,
             personal: validateLedger(next.personal),
             demo: validateLedger(next.demo),
-          };
+          });
         } else {
           if (latest.recovery) {
             setStore({ ...latest, mode: base.mode });
@@ -348,15 +446,29 @@ function App() {
     }
     return false;
   }
-  async function mutateLatestLedger(mode, mutation) {
+  async function mutateLatestLedger(
+    mode,
+    mutation,
+    expectedEpoch = ledgerEpoch(store, mode),
+  ) {
     const current = storeRef.current;
     return persist(current, {
       baseOverride: current,
-      mutateLatest: (latest) => ({
-        ...latest,
-        mode: current.mode,
-        [mode]: mutation(latest[mode]),
-      }),
+      mutateLatest: (latest) => {
+        // Check inside the shared write lock, not just in the storage event:
+        // that event may still be queued when an old Undo is activated.
+        try {
+          assertLedgerEpoch(latest, mode, expectedEpoch);
+        } catch (error) {
+          setStore({ ...latest, mode: current.mode });
+          throw error;
+        }
+        return {
+          ...latest,
+          mode: current.mode,
+          [mode]: mutation(latest[mode]),
+        };
+      },
     });
   }
   async function switchMode(mode) {
@@ -415,17 +527,19 @@ function App() {
       return true;
     }
   }
-  async function removeTransaction(id, original) {
+  async function removeTransaction(id, original, event) {
+    const point =
+      event?.detail > 0 ? { x: event.clientX, y: event.clientY } : null;
     const operation = `${store.mode}:${id}`;
     if (deletePending.current.has(operation)) return;
     deletePending.current.add(operation);
     try {
-      return await removeTransactionOnce(id, original);
+      return await removeTransactionOnce(id, original, point);
     } finally {
       deletePending.current.delete(operation);
     }
   }
-  async function removeTransactionOnce(id, original) {
+  async function removeTransactionOnce(id, original, point) {
     const deleted = ledger.transactions.find((t) => t.id === id);
     if (!deleted) return;
     const originalIds = new Set(ledger.transactions.map((t) => t.id));
@@ -446,6 +560,11 @@ function App() {
         null,
       )
     ) {
+      // A second tap can arrive after the dialog disappears. Ignore only a
+      // repeat at that point, not keyboard activation or a different row.
+      deleteTapGuard.current = point
+        ? { ...point, until: performance.now() + 350 }
+        : null;
       setModal(null);
       notify("Transaction deleted", false, {
         label: "Undo",
@@ -508,8 +627,10 @@ function App() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     // Anchor downloads cannot report whether the user saved or canceled.
     // Never claim completion or unlock recovery based on the request alone.
+    const text = `${label} download requested. Check that the file was saved.`;
+    setDownloadAnnouncement({ text });
     setNotice({
-      text: `${label} download requested. Check that the file was saved.`,
+      text,
       error: false,
       kind: "download",
     });
@@ -608,7 +729,7 @@ function App() {
             </button>
           </div>
         </aside>
-        <div className="main-area">
+        <div className="main-area" ref={mainArea}>
           <header className="topbar">
             <div className="breadcrumb">
               My workspace <span>/</span>
@@ -919,9 +1040,7 @@ function App() {
                     <TransactionList
                       list={sorted.slice(0, 5)}
                       fmt={fmt}
-                      onEdit={(t) =>
-                        setModal({ type: "transaction", transaction: t })
-                      }
+                      onEdit={editTransaction}
                     />
                   </section>
                   <section className="panel budget-panel">
@@ -1029,9 +1148,7 @@ function App() {
                         .includes(search.toLowerCase()),
                   )}
                   fmt={fmt}
-                  onEdit={(t) =>
-                    setModal({ type: "transaction", transaction: t })
-                  }
+                  onEdit={editTransaction}
                   full
                 />
                 <div className="table-footer">
@@ -1248,32 +1365,36 @@ function App() {
             <span>Made for your everyday.</span>
           </footer>
         </div>
-        <nav className="mobile-nav" aria-label="Mobile navigation">
-          {navItems.map(([key, label, Icon]) => (
-            <button
-              key={key}
-              className={page === key ? "active" : ""}
-              onClick={() => setPage(key)}
-              aria-current={page === key ? "page" : undefined}
-            >
-              <Icon size={21} />
-              <span>{label}</span>
-            </button>
-          ))}
-        </nav>
-        <div className="notification-stack" ref={notificationStack}>
+        <section
+          className="notification-stack"
+          aria-label="Notifications and Undo"
+          ref={notificationStack}
+          data-active={Boolean(
+            (notice && !(modal && notice.error)) ||
+              (!modal && activeUndo.length),
+          )}
+        >
+          <div className="sr-only" role="status" aria-atomic="true">
+            {downloadSpeech}
+          </div>
           {notice && !(modal && notice.error) && (
             <div
               className={`toast ${notice.error ? "toast-error" : ""}`}
-              role={notice.error ? "alert" : "status"}
+              role={
+                notice.error
+                  ? "alert"
+                  : notice.kind === "download"
+                    ? undefined
+                    : "status"
+              }
             >
-            {notice.error ? (
-              <CircleHelp size={18} />
-            ) : notice.kind === "download" ? (
-              <Download size={18} />
-            ) : (
-              <Check size={18} />
-            )}
+              {notice.error ? (
+                <CircleHelp size={18} />
+              ) : notice.kind === "download" ? (
+                <Download size={18} />
+              ) : (
+                <Check size={18} />
+              )}
               <span>{notice.text}</span>
               <button
                 aria-label="Dismiss notification"
@@ -1298,7 +1419,14 @@ function App() {
             </button>
           )}
           {!modal && (
-            <div className="undo-action-list" id="undo-action-list">
+            <div
+              className="undo-action-list"
+              id="undo-action-list"
+              ref={undoList}
+              role="group"
+              aria-label="Undo actions"
+              onFocusCapture={(event) => revealUndoFocus(event.target)}
+            >
               {activeUndo
                 .slice(0, undoExpanded ? activeUndo.length : 1)
                 .map((action, index) => (
@@ -1306,6 +1434,7 @@ function App() {
                     className="toast toast-undo"
                     role={index === 0 ? "status" : undefined}
                     key={action.id}
+                    data-undo-id={action.id}
                   >
                     <Check size={18} />
                     <span className="undo-message" title={action.text}>
@@ -1313,19 +1442,16 @@ function App() {
                     </span>
                     <button
                       className="undo-button"
-                      disabled={undoBusy}
+                      aria-disabled={undoBusy}
                       aria-label={`Undo ${action.text}`}
                       onClick={() => runUndo(action)}
                     >
                       {action.label}
                     </button>
                     <button
+                      className="undo-dismiss"
                       aria-label={`Dismiss undo: ${action.text}`}
-                      onClick={() =>
-                        setUndoActions((current) =>
-                          current.filter((item) => item.id !== action.id),
-                        )
-                      }
+                      onClick={() => removeUndoAction(action.id)}
                     >
                       <X size={15} />
                     </button>
@@ -1333,7 +1459,20 @@ function App() {
                 ))}
             </div>
           )}
-        </div>
+        </section>
+        <nav className="mobile-nav" aria-label="Mobile navigation">
+          {navItems.map(([key, label, Icon]) => (
+            <button
+              key={key}
+              className={page === key ? "active" : ""}
+              onClick={() => setPage(key)}
+              aria-current={page === key ? "page" : undefined}
+            >
+              <Icon size={21} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
         {modal?.type === "transaction" && (
           <TransactionModal
             transaction={modal.transaction}
@@ -1439,7 +1578,8 @@ function App() {
               {modal.type === "clear"
                 ? "This removes all transactions and budgets from your current ledger. Your other ledger is not affected."
                 : "The backup will replace all transactions, budgets, and currency settings in your current ledger."}{" "}
-              Save and check a backup first if you want to keep your current data.
+              Save and check a backup first if you want to keep your current
+              data.
             </p>
             <div className="modal-actions">
               <button className="secondary" onClick={backup}>
@@ -1685,7 +1825,7 @@ function TransactionList({ list, fmt, onEdit, full = false }) {
             <button
               className="transaction-row"
               key={t.id}
-              onClick={() => onEdit(t)}
+              onClick={(event) => onEdit(t, event)}
               aria-label={`Edit ${t.description}`}
             >
               <span className="transaction-name">
@@ -2258,7 +2398,9 @@ function TransactionModal({
             <button
               type="button"
               className="danger-button"
-              onClick={() => onDelete(transaction.id, original.current)}
+              onClick={(event) =>
+                onDelete(transaction.id, original.current, event)
+              }
             >
               <Trash2 size={16} />
               Delete

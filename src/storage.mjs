@@ -6,7 +6,42 @@ import {
   categoryList,
 } from "./finance.mjs";
 export const STORAGE = "pocket-finance-v1";
+const modes = ["personal", "demo"];
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+export const ledgerEpoch = (state, mode) =>
+  state.ledgerEpochs?.[mode] || "legacy";
+export function resetLedgerEpochs(state) {
+  return {
+    ...state,
+    ledgerEpochs: Object.fromEntries(
+      modes.map((mode) => [mode, crypto.randomUUID()]),
+    ),
+  };
+}
+export function assertLedgerEpoch(state, mode, expected) {
+  if (state.recovery || ledgerEpoch(state, mode) !== expected)
+    throw new Error(
+      "This ledger was cleared, restored, or recovered in another tab. The old action is no longer available; your saved ledger is unchanged.",
+    );
+}
+function readEpochs(value) {
+  if (value === undefined) return {};
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    modes.some(
+      (mode) =>
+        typeof value[mode] !== "string" ||
+        !value[mode].length ||
+        value[mode].length > 100,
+    )
+  )
+    throw new Error("Invalid ledger identity");
+  return {
+    ledgerEpochs: Object.fromEntries(modes.map((mode) => [mode, value[mode]])),
+  };
+}
 export function readState(raw) {
   if (!raw)
     return { mode: "demo", personal: emptyLedger(), demo: demoLedger() };
@@ -16,6 +51,7 @@ export function readState(raw) {
     if (!["demo", "personal"].includes(parsed.mode)) throw Error();
     return {
       mode: parsed.mode,
+      ...readEpochs(parsed.ledgerEpochs),
       personal: validateLedger(parsed.personal),
       demo: validateLedger(parsed.demo),
     };
@@ -194,11 +230,26 @@ export function mergeState(base, next, latest, { replaceMode } = {}) {
     throw new Error(
       "Saving is locked to protect unreadable data. Export the original or restore a backup first.",
     );
-  const result = { mode: next.mode };
-  for (const mode of ["personal", "demo"]) {
+  const result = {
+    mode: next.mode,
+    ledgerEpochs: Object.fromEntries(
+      modes.map((mode) => [mode, ledgerEpoch(latest, mode)]),
+    ),
+  };
+  for (const mode of modes) {
     if (replaceMode === mode) {
-      if (!equal(base[mode], latest[mode])) conflict();
+      if (
+        ledgerEpoch(base, mode) !== ledgerEpoch(latest, mode) ||
+        !equal(base[mode], latest[mode])
+      )
+        conflict();
       result[mode] = next[mode];
+      // This is an explicit replacement, even if its contents are identical.
+      // Old drafts and Undo operations must not cross this boundary.
+      result.ledgerEpochs[mode] = crypto.randomUUID();
+    } else if (ledgerEpoch(base, mode) !== ledgerEpoch(latest, mode)) {
+      if (!equal(base[mode], next[mode])) conflict();
+      result[mode] = latest[mode];
     } else result[mode] = mergeLedger(base[mode], next[mode], latest[mode]);
   }
   return result;
