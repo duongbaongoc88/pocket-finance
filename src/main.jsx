@@ -1685,6 +1685,9 @@ function App() {
                             .slice(0, 7)
                         : monthKey(),
                     );
+                    // The replacement finished. Move to its result rather than
+                    // the destructive opener, where a second Enter reopens it.
+                    modalFocus.current = mainArea.current?.querySelector("h1");
                     setModal(null);
                     return true;
                   }
@@ -2168,7 +2171,8 @@ function Modal({ title, children, onClose, wide = false, dirty = false }) {
     return () => {
       d.close();
       setTimeout(() => {
-        if (opener?.isConnected) opener.focus();
+        const target = context?.focus.current || opener;
+        if (target?.isConnected) target.focus();
         else
           document
             .querySelector(

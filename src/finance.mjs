@@ -207,7 +207,12 @@ export function guessMapping(headers) {
     type: match([/^type$/]),
     category: match([/^category$/]),
     currency: match([/^currency$/, /loại tiền/]),
-    reference: match([/^reference$/, /transaction.?id/, /reference.?number/]),
+    reference: match([
+      /^reference$/,
+      /^bank[\s_-]*ref(?:erence)?(?:[\s_-]*(?:number|no\.?|id|#))?$/,
+      /transaction.?id/,
+      /reference.?number/,
+    ]),
     note: match([/^notes?$/, /^memo$/, /ghi chú/]),
   };
 }

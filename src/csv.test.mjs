@@ -12,6 +12,42 @@ import {
   withImportSource,
 } from "./finance.mjs";
 import { importCurrencies, dateWarnings, dateOrderError } from "./csv.mjs";
+test("bank reference aliases preserve identity across differently headed imports", () => {
+  const statement = (header, reference = "NOV-02") => {
+    const source = readCSV(
+      `Date,Description,Amount,${header}\n2026-11-02,Groceries,-20,${reference}`,
+    );
+    return mapRows(source.rows, guessMapping(source.headers), { currency: "USD" });
+  };
+  const canonical = statement("Reference");
+  assert.equal(canonical.invalid.length, 0);
+  for (const header of [
+    "Bank reference",
+    " Bank   Reference ",
+    "BANK REFERENCE",
+    "Bank_reference",
+    "Bank-reference",
+    "Bank Reference Number",
+    "Bank Ref",
+    "Bank Ref No.",
+  ]) {
+    const first = statement(header);
+    assert.equal(first.invalid.length, 0, header);
+    assert.equal(first.valid[0].reference, "NOV-02", header);
+    assert.equal(deduplicate(canonical.valid, first.valid).skipped, 1, header);
+    assert.equal(deduplicate(first.valid, canonical.valid).skipped, 1, header);
+    assert.equal(
+      deduplicate(statement(header, "NOV-03").valid, first.valid).added.length,
+      1,
+      header,
+    );
+  }
+  assert.equal(
+    guessMapping(["Bank reference", "Reference"]).reference,
+    "Reference",
+  );
+  assert.equal(guessMapping(["Bank balance", "Reference notes"]).reference, "");
+});
 test("CSV export/import preserves multiline quoted Vietnamese notes and bank references", () => {
   const original = {
     id: "a",

@@ -247,7 +247,7 @@ export default function CSVImportModal({
                 >
                   <option value="">Not used</option>
                   {source.headers.map((h) => (
-                    <option key={h}>{h}</option>
+                    <option key={h} value={h}>{h}</option>
                   ))}
                 </select>
               </label>
