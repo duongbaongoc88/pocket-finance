@@ -1486,9 +1486,13 @@ textarea {
   font-size: 12px;
 }
 .import-preview strong {
+  display: block;
+  max-width: 100%;
   font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.import-preview > div > span:last-child {
   white-space: nowrap;
 }
 .import-preview span:first-child {
