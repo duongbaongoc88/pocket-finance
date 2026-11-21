@@ -2915,6 +2915,7 @@ textarea {
 }
 .notification-stack .toast {
   position: static;
+  z-index: auto;
   transform: none;
   width: 100%;
   max-width: 100%;
