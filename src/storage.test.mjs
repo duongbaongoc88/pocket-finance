@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { emptyLedger } from "./finance.mjs";
+import { emptyLedger, categoryList } from "./finance.mjs";
 import { readState, mergeState } from "./storage.mjs";
 const t = (id, description = id) => ({
   id,
@@ -49,6 +49,23 @@ test("concurrent edits to the same transaction conflict instead of overwriting",
   a.personal.transactions[0].amount = 200;
   b.personal.transactions[0].amount = 300;
   assert.throws(() => mergeState(base, a, b), /another tab/);
+});
+test("a category deleted just before a stale draft save reports the category conflict", () => {
+  const base = state();
+  base.personal.categories = [...categoryList(base.personal), "Pet care"];
+  const deleted = structuredClone(base),
+    draft = structuredClone(base);
+  deleted.personal.categories = deleted.personal.categories.filter(
+    (c) => c !== "Pet care",
+  );
+  draft.personal.transactions.push({
+    ...t("new-pet-entry"),
+    category: "Pet care",
+  });
+  assert.throws(
+    () => mergeState(base, draft, deleted),
+    /category changed in another tab/,
+  );
 });
 test("bad rows are isolated and original storage is retained with writes locked", () => {
   const s = state();

@@ -8,7 +8,7 @@ import {
   deduplicate,
   money,
 } from "./finance.mjs";
-import { importCurrencies, dateWarnings } from "./csv.mjs";
+import { importCurrencies, dateWarnings, dateOrderError } from "./csv.mjs";
 
 export default function CSVImportModal({
   currency,
@@ -38,7 +38,8 @@ export default function CSVImportModal({
     mapping.description &&
     (mapping.amount || mapping.debit || mapping.credit);
   const dates = dateWarnings(source, mapping),
-    ready = fieldsReady && (!dates.needsOrder || dateOrder);
+    dateConflict = dateOrderError(dates, dateOrder),
+    ready = fieldsReady && !dateConflict && (!dates.needsOrder || dateOrder);
   const detected = importCurrencies(source, mapping),
     mismatched = detected.filter((c) => c !== currency);
   const result =
@@ -76,11 +77,16 @@ export default function CSVImportModal({
           ),
         ]
       : [];
-  const unmapped = unknown.filter((name) => !categoryMapping[name]);
+  const unmapped = unknown.filter(
+    (name) =>
+      !Object.hasOwn(categoryMapping, name) ||
+      !categoryNames.includes(categoryMapping[name]),
+  );
   const canImport =
     incoming.length &&
     confirmed &&
     !mismatched.length &&
+    !dateConflict &&
     !unmapped.length &&
     (!result.invalid.length || skipInvalid);
   const income = incoming
@@ -203,6 +209,18 @@ export default function CSVImportModal({
               Change
             </button>
           </div>
+          {!fieldsReady && (
+            <div className="alert error" role="alert">
+              Missing required columns: map date, description, and amount (or
+              debit/credit) below. If your file does not contain these columns,
+              choose another file.
+            </div>
+          )}
+          {!!dateConflict && (
+            <div className="alert error" role="alert">
+              {dateConflict}
+            </div>
+          )}
           <div className="form-grid">
             {[
               ["date", "Date *"],
@@ -315,13 +333,6 @@ export default function CSVImportModal({
               {currency} ledger. Use a separate ledger/browser profile for that
               currency; changing the display currency will not convert existing
               entries.
-            </div>
-          )}
-          {!fieldsReady && (
-            <div className="alert error">
-              Missing required columns: map date, description, and amount (or
-              debit/credit). If your file has no such columns, choose another
-              file.
             </div>
           )}
           {fieldsReady && dates.needsOrder && !dateOrder && (
@@ -479,6 +490,16 @@ export default function CSVImportModal({
       )}
       <div className="modal-actions import-actions">
         <div className="import-totals" aria-live="polite">
+          {source && !fieldsReady && (
+            <span className="error-text">
+              Missing required columns — review the mappings above.
+            </span>
+          )}
+          {!!dateConflict && (
+            <span className="error-text">
+              Date order conflicts with this file; change it before importing.
+            </span>
+          )}
           <strong>
             {incoming.length} ready ·{" "}
             {skipDuplicates ? result.valid.length - incoming.length : 0} skipped

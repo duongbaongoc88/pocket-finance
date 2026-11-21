@@ -96,7 +96,7 @@ export function parseAmount(value) {
   if (!s) return null;
   const negative = /^\(.*\)$/.test(s);
   s = s
-    .replace(/[₫$€£¥\s]/g, "")
+    .replace(/[₫$€£\s]/g, "")
     .replace(/VND|USD|EUR|GBP/gi, "")
     .replace(/[()]/g, "");
   if (!/^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(s)) return null;

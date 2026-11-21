@@ -9,7 +9,7 @@ import {
   validateLedger,
   emptyLedger,
 } from "./finance.mjs";
-import { importCurrencies, dateWarnings } from "./csv.mjs";
+import { importCurrencies, dateWarnings, dateOrderError } from "./csv.mjs";
 test("US statement currency and ambiguous dates are explicit, not silently assumed", () => {
   const source = readCSV(
     'Date,Description,Amount,Currency\n11/04/2026,Café,"($1,234.56)",USD\n11/14/2026,Pay,2500,USD',
@@ -19,6 +19,8 @@ test("US statement currency and ambiguous dates are explicit, not silently assum
   assert.deepEqual(dateWarnings(source, map), {
     needsOrder: true,
     ambiguous: 1,
+    dayOnly: 0,
+    monthOnly: 1,
   });
   const parsed = mapRows(source.rows, map, {
     dayFirst: false,
@@ -27,6 +29,38 @@ test("US statement currency and ambiguous dates are explicit, not silently assum
   assert.equal(parsed.valid[0].date, "2026-11-04");
   assert.equal(parsed.valid[0].amount, 1234.56);
   assert.equal(parsed.invalid.length, 0);
+});
+test("foreign symbols cannot be relabeled by a conflicting currency column", () => {
+  const source = readCSV(
+      "Date,Description,Amount,Currency\n2026-11-08,Yen,-¥500,VND",
+    ),
+    mapping = guessMapping(source.headers);
+  assert.deepEqual(importCurrencies(source, mapping), ["VND", "JPY/CNY"]);
+  assert.equal(
+    mapRows(source.rows, mapping, { currency: "VND" }).valid.length,
+    0,
+  );
+});
+test("contradictory date order blocks partial imports while malformed dates remain separate", () => {
+  const source = readCSV(
+      "Date,Description,Amount\n11/04/2026,One,-1\n11/14/2026,Two,-2",
+    ),
+    mapping = guessMapping(source.headers),
+    dates = dateWarnings(source, mapping);
+  assert.match(dateOrderError(dates, "day"), /conflicts/);
+  assert.equal(dateOrderError(dates, "month"), "");
+  const invalid = readCSV("Date,Description,Amount\n02/30/2026,Invalid,-1");
+  assert.equal(
+    dateOrderError(
+      dateWarnings(invalid, guessMapping(invalid.headers)),
+      "month",
+    ),
+    "",
+  );
+  const mixed = readCSV(
+    "Date,Description,Amount\n11/14/2026,US,-1\n14/11/2026,Day,-2",
+  );
+  assert.match(dateOrderError(dateWarnings(mixed, mapping), "month"), /mixes/);
 });
 test("bank preambles, dot-grouped VND and Chase column priorities are handled", () => {
   const source = readCSV(

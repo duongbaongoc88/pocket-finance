@@ -1483,6 +1483,33 @@ textarea {
 .import-preview span:first-child {
   color: var(--text-muted);
 }
+.selected-file {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0;
+  min-width: 0;
+}
+.selected-file > div {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+.selected-file strong {
+  overflow-wrap: anywhere;
+}
+.selected-file span {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.selected-file > svg {
+  flex-shrink: 0;
+}
+.alert label > input[type="checkbox"] {
+  width: 16px;
+  flex: 0 0 16px;
+}
 .mobile-nav {
   display: none;
 }
@@ -1727,6 +1754,12 @@ textarea {
   }
 }
 @media (max-width: 760px) {
+  html {
+    scroll-padding-bottom: calc(85px + env(safe-area-inset-bottom));
+  }
+  .transaction-row {
+    scroll-margin-block: 12px;
+  }
   :root {
     --sidebar: 0px;
   }

@@ -171,6 +171,15 @@ function mergeLedger(base, next, latest) {
     );
     if (type) categoryTypes[name] = type;
   }
+  if (
+    [...records.values()].some((t) => !names.includes(t.category)) ||
+    Object.values(budgets).some((values) =>
+      Object.keys(values).some((name) => !names.includes(name)),
+    )
+  )
+    throw new Error(
+      "A category changed in another tab. Choose a current category, or close and reopen the form; your draft has not been saved.",
+    );
   return validateLedger({
     version: 1,
     currency: mergeValue(base.currency, next.currency, latest.currency),

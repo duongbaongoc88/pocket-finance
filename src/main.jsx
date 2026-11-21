@@ -147,6 +147,39 @@ function App() {
     return () => clearTimeout(t);
   }, [notice]);
   useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, [page]);
+  useEffect(() => {
+    let frame;
+    const reveal = (event) => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const target = event.target,
+          nav = document.querySelector(".mobile-nav");
+        if (
+          !(target instanceof HTMLElement) ||
+          target !== document.activeElement ||
+          target.closest("dialog,.mobile-nav") ||
+          !nav ||
+          getComputedStyle(nav).position !== "fixed"
+        )
+          return;
+        const bottom = nav.getBoundingClientRect().top,
+          rect = target.getBoundingClientRect();
+        if (rect.bottom > bottom - 12)
+          window.scrollBy({
+            top: rect.bottom - bottom + 12,
+            behavior: "instant",
+          });
+      });
+    };
+    document.addEventListener("focusin", reveal);
+    return () => {
+      document.removeEventListener("focusin", reveal);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+  useEffect(() => {
     const sync = (event) => {
       if (
         event?.type === "storage" &&
@@ -248,6 +281,13 @@ function App() {
     setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
   }
   async function saveTransaction(t, original, { another = false } = {}) {
+    if (!categoriesForType(ledger, t.type).includes(t.category)) {
+      notify(
+        "This category is no longer available. Choose a current category; your draft is kept.",
+        true,
+      );
+      return false;
+    }
     if (
       original &&
       JSON.stringify(ledger.transactions.find((x) => x.id === t.id)) !==
@@ -429,7 +469,7 @@ function App() {
               >
                 <Icon size={19} />
                 <span>{label}</span>
-                {key === "overview" && <span className="nav-dot" />}
+                {page === key && <span className="nav-dot" />}
               </button>
             ))}
           </nav>
@@ -593,7 +633,7 @@ function App() {
                     <div className="stat-foot">
                       {stats.income
                         ? "Income minus expenses"
-                        : `Expenses recorded: ${fmt(stats.spending, true)}`}{" "}
+                        : `Expenses recorded: ${fmt(stats.spending)}`}{" "}
                       <ArrowUpRight size={15} />
                     </div>
                   </div>
@@ -1757,6 +1797,13 @@ function TransactionModal({
     initial = useRef(form),
     remembered = useRef({ [form.type]: form.category });
   const dirty = JSON.stringify(form) !== JSON.stringify(initial.current);
+  const categoryAvailable = categoryOptions[form.type].includes(form.category);
+  const defaultForType = (type) =>
+    categoryOptions[type].includes(remembered.current[type])
+      ? remembered.current[type]
+      : type === "income" && categoryOptions.income.includes("Salary")
+        ? "Salary"
+        : categoryOptions[type][0] || "Other";
   const requestClose = () => {
     if (dirty) {
       document.querySelector("dialog .modal-heading .icon-button")?.click();
@@ -1778,6 +1825,9 @@ function TransactionModal({
     )
       errors.amount = "Use no more than two decimal places.";
     if (!form.description.trim()) errors.description = "Enter a description.";
+    if (!categoryAvailable)
+      errors.category =
+        "This category is no longer available. Choose another category; your draft is kept.";
     if (validDate(form.date) !== form.date)
       errors.date = "Enter a valid date from 1900 through 2200.";
     setError(errors);
@@ -1837,9 +1887,7 @@ function TransactionModal({
                   type,
                   category:
                     ((remembered.current[form.type] = form.category),
-                    remembered.current[type] ||
-                      categoryOptions[type][0] ||
-                      "Other"),
+                    defaultForType(type)),
                 })
               }
             >
@@ -1877,7 +1925,9 @@ function TransactionModal({
             {currency === "VND"
               ? "Whole đồng; 1,500,000 or 1.500.000 both work."
               : "Use a dot for decimals, e.g. 1,234.56."}
-            {parseEntryAmount(form.amount, currency) > 0
+            {parseEntryAmount(form.amount, currency) > 0 &&
+            (currency !== "VND" ||
+              Number.isInteger(parseEntryAmount(form.amount, currency)))
               ? ` ${money(parseEntryAmount(form.amount, currency), currency)}`
               : ""}
           </span>
@@ -1909,15 +1959,33 @@ function TransactionModal({
           <label className="field">
             Category
             <select
-              value={form.category}
-              onChange={(e) => change("category", e.target.value)}
+              value={categoryAvailable ? form.category : ""}
+              aria-invalid={!categoryAvailable || !!error.category}
+              aria-describedby={
+                !categoryAvailable || error.category
+                  ? "category-error"
+                  : undefined
+              }
+              onChange={(e) => {
+                change("category", e.target.value);
+                setError((current) => ({ ...current, category: undefined }));
+              }}
             >
-              {[...new Set([...categoryOptions[form.type], form.category])].map(
-                (c) => (
-                  <option key={c}>{c}</option>
-                ),
+              {!categoryAvailable && (
+                <option value="" disabled>
+                  Choose a current category
+                </option>
               )}
+              {categoryOptions[form.type].map((c) => (
+                <option key={c}>{c}</option>
+              ))}
             </select>
+            {(!categoryAvailable || error.category) && (
+              <span id="category-error" className="error-text" role="alert">
+                {error.category ||
+                  `“${form.category}” was removed or changed in another tab. Choose a current category; your draft is kept.`}
+              </span>
+            )}
           </label>
           <label className="field">
             Date
