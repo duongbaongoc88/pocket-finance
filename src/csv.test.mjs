@@ -9,6 +9,7 @@ import {
   validateLedger,
   emptyLedger,
   toCSV,
+  withImportSource,
 } from "./finance.mjs";
 import { importCurrencies, dateWarnings, dateOrderError } from "./csv.mjs";
 test("CSV export/import preserves multiline quoted Vietnamese notes and bank references", () => {
@@ -132,14 +133,14 @@ test("bank references distinguish real repeat purchases and survive backups", ()
   );
 });
 test("bank reference identity survives edits to the amount, date, type and description", () => {
-  const original = {
+  const original = withImportSource({
     id: "original",
     date: "2026-11-05",
     description: "Metro ride",
     amount: 2.75,
     type: "expense",
     reference: "ISO-01",
-  };
+  });
   const edited = {
     ...original,
     amount: 3.25,
@@ -151,7 +152,10 @@ test("bank reference identity survives edits to the amount, date, type and descr
   assert.equal(result.added.length, 0);
   assert.equal(result.skipped, 1);
   assert.equal(
-    deduplicate([{ ...original, reference: "ISO-02" }], [edited]).added.length,
+    deduplicate(
+      [{ ...original, reference: "ISO-02", importSource: undefined }],
+      [edited],
+    ).added.length,
     1,
   );
 });

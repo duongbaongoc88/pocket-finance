@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { emptyLedger, validateLedger } from "./finance.mjs";
+import {
+  emptyLedger,
+  validateLedger,
+  withImportSource,
+  deduplicate,
+  readCSV,
+  guessMapping,
+  mapRows,
+} from "./finance.mjs";
 import {
   appendImport,
   restoreDeletedTransaction,
@@ -23,9 +31,112 @@ const ledger = (transactions) => ({
   transactions,
 });
 
+test("reused bank references never hide an unrelated charge or block delete Undo", () => {
+  const parse = (csv) => {
+    const file = readCSV(csv);
+    return mapRows(file.rows, guessMapping(file.headers), { currency: "USD" })
+      .valid;
+  };
+  const metro = parse(
+    "Date,Description,Amount,Reference\n2026-11-05,Metro ride,-2.75,ISO-01",
+  )[0];
+  const charge = parse(
+    "Date,Description,Amount,Reference\n2026-11-11,Unrelated card charge,-43.25,ISO-01",
+  )[0];
+  assert.equal(deduplicate([charge], [metro]).added.length, 1);
+  assert.equal(appendImport(ledger([metro]), [charge]).transactions.length, 2);
+  const restored = restoreDeletedTransaction(
+    ledger([charge]),
+    metro,
+    new Set([metro.id]),
+  );
+  assert.equal(restored.transactions.length, 2);
+  assert.equal(
+    restored.transactions.reduce((sum, t) => sum + t.amount, 0),
+    46,
+  );
+  // Even a same-day reuse must not be mistaken for the original purchase.
+  assert.equal(
+    deduplicate(
+      [{ ...charge, date: metro.date, importSource: undefined }],
+      [metro],
+    ).added.length,
+    1,
+  );
+});
+
+test("original and edited CSV copies are recognized after edits, backup and reload", () => {
+  const original = withImportSource(transaction("original", "ISO-01"));
+  const edited = {
+    ...original,
+    date: "2026-11-21",
+    amount: 3.25,
+    description: "Reconciled ride",
+    type: "income",
+  };
+  const reloaded = validateLedger(JSON.parse(JSON.stringify(ledger([edited]))));
+  assert.deepEqual(
+    reloaded.transactions[0].importSource,
+    original.importSource,
+  );
+  assert.equal(
+    deduplicate([{ ...original, id: "bank-copy" }], reloaded.transactions)
+      .skipped,
+    1,
+  );
+  assert.equal(
+    deduplicate(
+      [{ ...edited, id: "export-copy", importSource: undefined }],
+      reloaded.transactions,
+    ).skipped,
+    1,
+  );
+  assert.throws(
+    () => appendImport(reloaded, [{ ...original, id: "bank-copy" }]),
+    /another tab/,
+  );
+  assert.strictEqual(
+    restoreDeletedTransaction(reloaded, original, new Set([original.id])),
+    reloaded,
+  );
+});
+
+test("the first edit of a legacy imported row preserves its pre-edit bank identity", () => {
+  const original = transaction("legacy", "ISO-01");
+  const edited = withImportSource(
+    { ...original, amount: 3.25, date: "2026-11-22" },
+    original,
+  );
+  assert.equal(
+    deduplicate([{ ...original, id: "bank-copy" }], [edited]).skipped,
+    1,
+  );
+  assert.equal(
+    deduplicate(
+      [{ ...original, amount: 43.25, description: "Other charge" }],
+      [edited],
+    ).added.length,
+    1,
+  );
+});
+
+test("invalid import provenance is rejected without altering the original ledger", () => {
+  for (const importSource of [
+    null,
+    [],
+    {},
+    { ...withImportSource(transaction("a")).importSource, amount: -1 },
+  ]) {
+    const candidate = ledger([{ ...transaction("bad"), importSource }]);
+    const before = JSON.stringify(candidate);
+    assert.throws(() => validateLedger(candidate), /import identity/);
+    assert.equal(JSON.stringify(candidate), before);
+  }
+});
+
 test("delete Undo sees a re-imported reference in the latest ledger, even after amount edits", () => {
-  const deleted = transaction("old"),
-    reimported = { ...transaction("new"), amount: 5 };
+  const deleted = withImportSource(transaction("old")),
+    reimported = { ...withImportSource(transaction("new")), amount: 5 };
   const latest = ledger([reimported]);
   const restored = restoreDeletedTransaction(latest, deleted, new Set(["old"]));
   assert.strictEqual(restored, latest);

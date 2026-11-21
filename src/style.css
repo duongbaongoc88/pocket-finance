@@ -2899,6 +2899,7 @@ textarea {
   }
 }
 .notification-stack {
+  overflow-anchor: none;
   position: fixed;
   bottom: 25px;
   left: calc(50% + var(--sidebar) / 2);
@@ -2930,5 +2931,8 @@ textarea {
     left: 50%;
     bottom: calc(79px + env(safe-area-inset-bottom));
     width: min(600px, calc(100vw - 30px));
+  }
+  main {
+    padding-bottom: calc(130px + var(--notification-clearance, 0px));
   }
 }

@@ -312,43 +312,58 @@ export function mapRows(
       (type === "income" && categoryNames.includes("Salary")
         ? "Salary"
         : "Other");
-    valid.push({
-      id: crypto.randomUUID(),
-      date,
-      description,
-      type,
-      amount: Math.abs(amount),
-      category,
-      note: String(row[mapping.note] ?? "").slice(0, 500),
-      importRow: index + headerRow + 1,
-      ...(mapping.reference && row[mapping.reference]
-        ? { reference: String(row[mapping.reference]).trim().slice(0, 200) }
-        : {}),
-    });
+    valid.push(
+      withImportSource({
+        id: crypto.randomUUID(),
+        date,
+        description,
+        type,
+        amount: Math.abs(amount),
+        category,
+        note: String(row[mapping.note] ?? "").slice(0, 500),
+        importRow: index + headerRow + 1,
+        ...(mapping.reference && row[mapping.reference]
+          ? { reference: String(row[mapping.reference]).trim().slice(0, 200) }
+          : {}),
+      }),
+    );
   }
   return { valid, invalid };
 }
-export const fingerprint = (t) =>
-  t.reference
-    ? JSON.stringify(["ref", t.reference.trim()])
-    : JSON.stringify([
-        t.date,
-        t.description.toLowerCase().trim(),
-        t.amount,
-        t.type,
-      ]);
+const sourceFields = (t) => ({
+  reference: (t.reference || "").trim(),
+  date: t.date,
+  description: t.description.toLowerCase().trim(),
+  amount: t.amount,
+  type: t.type,
+});
+export function withImportSource(transaction, original = transaction) {
+  return {
+    ...transaction,
+    importSource: sourceFields(original.importSource || original),
+  };
+}
+const currentFingerprint = (t) => JSON.stringify(sourceFields(t));
+export const fingerprint = (t) => currentFingerprint(t.importSource || t);
+export const duplicateKeys = (t) => [
+  ...new Set([fingerprint(t), currentFingerprint(t)]),
+];
+export function sameImportedTransaction(a, b) {
+  const keys = new Set(duplicateKeys(a));
+  return duplicateKeys(b).some((key) => keys.has(key));
+}
 export function deduplicate(incoming, existing) {
-  const seen = new Set(existing.map(fingerprint));
+  const seen = new Set(existing.flatMap(duplicateKeys));
   let skipped = 0;
   const duplicates = [];
   const added = incoming.filter((t) => {
-    const key = fingerprint(t);
-    if (seen.has(key)) {
+    const keys = duplicateKeys(t);
+    if (keys.some((key) => seen.has(key))) {
       skipped++;
       duplicates.push(t);
       return false;
     }
-    seen.add(key);
+    keys.forEach((key) => seen.add(key));
     return true;
   });
   return { added, skipped, duplicates };
@@ -411,6 +426,26 @@ export function validateLedger(value) {
     )
       throw new Error("The backup contains an invalid transaction.");
     ids.add(t.id);
+    if (t.importSource !== undefined) {
+      const s = t.importSource;
+      if (
+        !s ||
+        typeof s !== "object" ||
+        Array.isArray(s) ||
+        typeof s.reference !== "string" ||
+        s.reference.length > 200 ||
+        validDate(s.date) !== s.date ||
+        typeof s.description !== "string" ||
+        !s.description.trim() ||
+        s.description.length > 120 ||
+        typeof s.amount !== "number" ||
+        !Number.isFinite(s.amount) ||
+        s.amount <= 0 ||
+        s.amount > 1e15 ||
+        !["income", "expense"].includes(s.type)
+      )
+        throw new Error("The backup contains invalid import identity data.");
+    }
     return {
       id: t.id,
       date: t.date,
@@ -420,6 +455,7 @@ export function validateLedger(value) {
       category: t.category,
       note: t.note || "",
       ...(t.reference ? { reference: t.reference } : {}),
+      ...(t.importSource ? { importSource: sourceFields(t.importSource) } : {}),
     };
   });
   const budgets = {};

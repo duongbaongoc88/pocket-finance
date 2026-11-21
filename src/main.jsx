@@ -61,6 +61,7 @@ import {
   validDate,
   categoriesForType,
   parseEntryAmount,
+  withImportSource,
 } from "./finance.mjs";
 import {
   addCategory,
@@ -134,6 +135,8 @@ function App() {
   const categoryNames = categoryList(ledger),
     expenseNames = budgetCategories(ledger);
   const observedRaw = useRef(undefined);
+  const notificationStack = useRef(null);
+  const deletePending = useRef(new Set());
   const storeRef = useRef(store);
   const modalFocus = useRef(null);
   function setModal(next) {
@@ -178,6 +181,9 @@ function App() {
     return () => clearTimeout(timer);
   }, [modal, undoActions]);
   useEffect(() => {
+    if (notificationStack.current) notificationStack.current.scrollTop = 0;
+  }, [notice, undoActions]);
+  useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   }, [page]);
   useEffect(() => {
@@ -190,13 +196,21 @@ function App() {
         if (
           !(target instanceof HTMLElement) ||
           target !== document.activeElement ||
-          target.closest("dialog,.mobile-nav") ||
+          target === document.body ||
+          target.closest("dialog,.mobile-nav,.notification-stack") ||
           !nav ||
           getComputedStyle(nav).position !== "fixed"
         )
           return;
-        const bottom = nav.getBoundingClientRect().top,
-          rect = target.getBoundingClientRect();
+        let bottom = nav.getBoundingClientRect().top;
+        const rect = target.getBoundingClientRect(),
+          notices = notificationStack.current?.getBoundingClientRect();
+        if (
+          notices?.height &&
+          rect.right > notices.left &&
+          rect.left < notices.right
+        )
+          bottom = Math.min(bottom, notices.top);
         if (rect.bottom > bottom - 12)
           window.scrollBy({
             top: rect.bottom - bottom + 12,
@@ -204,10 +218,20 @@ function App() {
           });
       });
     };
+    const observer = new ResizeObserver(() => {
+      document.documentElement.style.setProperty(
+        "--notification-clearance",
+        `${notificationStack.current?.getBoundingClientRect().height || 0}px`,
+      );
+      reveal({ target: document.activeElement });
+    });
+    if (notificationStack.current) observer.observe(notificationStack.current);
     document.addEventListener("focusin", reveal);
     return () => {
       document.removeEventListener("focusin", reveal);
       cancelAnimationFrame(frame);
+      observer.disconnect();
+      document.documentElement.style.removeProperty("--notification-clearance");
     };
   }, []);
   useEffect(() => {
@@ -241,13 +265,13 @@ function App() {
     if (action) {
       setNotice(null);
       setUndoActions((current) => [
-        ...current,
         {
           ...action,
           id: crypto.randomUUID(),
           mode: store.mode,
           text: action.text || text,
         },
+        ...current,
       ]);
     } else setNotice({ text, error });
   }
@@ -348,6 +372,9 @@ function App() {
     setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
   }
   async function saveTransaction(t, original, { another = false } = {}) {
+    // Legacy imported rows acquire their pre-edit identity before fields change.
+    if (original && (original.reference || original.importSource))
+      t = withImportSource(t, original);
     if (!categoriesForType(ledger, t.type).includes(t.category)) {
       notify(
         "This category is no longer available. Choose a current category; your draft is kept.",
@@ -384,6 +411,16 @@ function App() {
     }
   }
   async function removeTransaction(id, original) {
+    const operation = `${store.mode}:${id}`;
+    if (deletePending.current.has(operation)) return;
+    deletePending.current.add(operation);
+    try {
+      return await removeTransactionOnce(id, original);
+    } finally {
+      deletePending.current.delete(operation);
+    }
+  }
+  async function removeTransactionOnce(id, original) {
     const deleted = ledger.transactions.find((t) => t.id === id);
     if (!deleted) return;
     const originalIds = new Set(ledger.transactions.map((t) => t.id));
@@ -1198,7 +1235,7 @@ function App() {
             </button>
           ))}
         </nav>
-        <div className="notification-stack">
+        <div className="notification-stack" ref={notificationStack}>
           {notice && !(modal && notice.error) && (
             <div
               className={`toast ${notice.error ? "toast-error" : ""}`}

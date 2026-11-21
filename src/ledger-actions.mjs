@@ -1,4 +1,8 @@
-import { categoryList, fingerprint } from "./finance.mjs";
+import {
+  categoryList,
+  duplicateKeys,
+  sameImportedTransaction,
+} from "./finance.mjs";
 
 // Run against the latest ledger while holding the shared storage lock.
 export function restoreDeletedTransaction(ledger, deleted, originalIds) {
@@ -6,7 +10,7 @@ export function restoreDeletedTransaction(ledger, deleted, originalIds) {
     ledger.transactions.some(
       (t) =>
         t.id === deleted.id ||
-        (!originalIds.has(t.id) && fingerprint(t) === fingerprint(deleted)),
+        (!originalIds.has(t.id) && sameImportedTransaction(t, deleted)),
     )
   )
     return ledger;
@@ -29,14 +33,14 @@ const contents = (t) =>
   ]);
 
 export function appendImport(ledger, imported, duplicateOverrides = new Set()) {
-  const seen = new Set(ledger.transactions.map(fingerprint));
+  const seen = new Set(ledger.transactions.flatMap(duplicateKeys));
   for (const t of imported) {
-    const key = fingerprint(t);
-    if (seen.has(key) && !duplicateOverrides.has(t.id))
+    const keys = duplicateKeys(t);
+    if (keys.some((key) => seen.has(key)) && !duplicateOverrides.has(t.id))
       throw new Error(
         "A matching transaction was added in another tab. Review the duplicate rows before importing; nothing was imported.",
       );
-    seen.add(key);
+    keys.forEach((key) => seen.add(key));
   }
   return { ...ledger, transactions: [...ledger.transactions, ...imported] };
 }
