@@ -126,7 +126,10 @@ function App() {
   const storeRef = useRef(store);
   const modalFocus = useRef(null);
   function setModal(next) {
-    if (next && !modal) modalFocus.current = document.activeElement;
+    if (next && !modal) {
+      modalFocus.current = document.activeElement;
+      setNotice(null);
+    }
     setModalState(next);
   }
   storeRef.current = store;
@@ -139,7 +142,7 @@ function App() {
     { month: "long", year: "numeric" },
   );
   useEffect(() => {
-    if (!notice) return;
+    if (!notice || notice.error) return;
     const t = setTimeout(() => setNotice(null), notice.action ? 15000 : 5500);
     return () => clearTimeout(t);
   }, [notice]);
@@ -392,7 +395,7 @@ function App() {
     setCategoryFilter("all");
   };
   return (
-    <DialogFocus.Provider value={modalFocus}>
+    <DialogFocus.Provider value={{ focus: modalFocus, notice }}>
       <div className="app-shell">
         <aside className="sidebar">
           <a
@@ -1043,7 +1046,7 @@ function App() {
             </button>
           ))}
         </nav>
-        {notice && (
+        {notice && !(modal && notice.error) && (
           <div
             className={`toast ${notice.error ? "toast-error" : ""}`}
             role={notice.error ? "alert" : "status"}
@@ -1597,9 +1600,15 @@ function Donut({ spending, total, fmt }) {
 }
 function Modal({ title, children, onClose, wide = false, dirty = false }) {
   const ref = useRef();
-  const focusTarget = React.useContext(DialogFocus)?.current;
+  const context = React.useContext(DialogFocus);
+  const focusTarget = context?.focus.current,
+    feedback = context?.notice,
+    feedbackRef = useRef();
   const [discard, setDiscard] = useState(false);
   const requestClose = () => (dirty ? setDiscard(true) : onClose());
+  useEffect(() => {
+    if (feedback?.error) feedbackRef.current?.focus();
+  }, [feedback]);
   useEffect(() => {
     const d = ref.current;
     const opener = focusTarget || document.activeElement;
@@ -1660,6 +1669,16 @@ function Modal({ title, children, onClose, wide = false, dirty = false }) {
           <X size={20} />
         </button>
       </div>
+      {feedback?.error && (
+        <div
+          ref={feedbackRef}
+          className="alert error modal-feedback"
+          role="alert"
+          tabIndex={-1}
+        >
+          {feedback.text}
+        </div>
+      )}
       {discard ? (
         <div className="discard-prompt" role="alert">
           <h3>Discard changes?</h3>

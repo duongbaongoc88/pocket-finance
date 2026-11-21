@@ -2559,6 +2559,14 @@ textarea {
   font-size: 12px;
   line-height: 1.7;
 }
+.modal-feedback {
+  position: sticky;
+  top: -24px;
+  z-index: 10;
+  border: 1px solid var(--red);
+  box-shadow: 0 4px 10px white;
+  line-height: 1.7;
+}
 .import-totals > span {
   color: var(--text-muted);
 }
