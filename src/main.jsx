@@ -74,6 +74,7 @@ import {
   mergeState,
   withStorageLock,
   ledgerEpoch,
+  categoryMoves,
   resetLedgerEpochs,
   assertLedgerEpoch,
 } from "./storage.mjs";
@@ -162,6 +163,7 @@ function App() {
   const deletePending = useRef(new Set());
   const deleteTapGuard = useRef(null);
   const storeRef = useRef(store);
+  const undoActionsRef = useRef(undoActions);
   const modalFocus = useRef(null);
   function setModal(next) {
     if (next && !modal) {
@@ -171,6 +173,7 @@ function App() {
     setModalState(next);
   }
   storeRef.current = store;
+  undoActionsRef.current = undoActions;
   const fmt = (n, compact = false) => money(n, ledger.currency, compact);
   const showBudgetBalance = !stats.income && budgetTotal > 0;
   const budgetBalance = budgetTotal - stats.spending;
@@ -194,7 +197,7 @@ function App() {
     { month: "long", year: "numeric" },
   );
   useEffect(() => {
-    if (!notice || notice.error) return;
+    if (!notice || notice.error || notice.kind === "undo-reset") return;
     const t = setTimeout(() => setNotice(null), 5500);
     return () => clearTimeout(t);
   }, [notice]);
@@ -302,6 +305,31 @@ function App() {
         if (raw === observedRaw.current) return;
         observedRaw.current = raw;
         const incoming = readState(raw);
+        const invalidatedModes = [
+          ...new Set(
+            undoActionsRef.current
+              .filter(
+                (action) =>
+                  raw === null ||
+                  incoming.recovery ||
+                  action.epoch !== ledgerEpoch(incoming, action.mode),
+              )
+              .map((action) => action.mode),
+          ),
+        ];
+        if (invalidatedModes.length) {
+          const label =
+            invalidatedModes.length > 1
+              ? "your ledgers were"
+              : `your ${invalidatedModes[0]} ledger was`;
+          setNotice({
+            kind: "undo-reset",
+            text:
+              raw === null
+                ? "Pending Undo was cleared because saved browser data was removed in another tab."
+                : `Pending Undo was cleared because ${label} cleared, restored or recovered in another tab.`,
+          });
+        }
         if (raw === null) setUndoActions([]);
         setStore((current) => ({ ...incoming, mode: current.mode }));
         setRecoveryDownloadRequested(false);
@@ -431,9 +459,9 @@ function App() {
         localStorage.setItem(STORAGE, serialized);
         observedRaw.current = serialized;
         setStore(merged);
+        return merged;
       };
-      await withStorageLock(write);
-      return true;
+      return await withStorageLock(write);
     } catch (e) {
       notify(
         e instanceof DOMException
@@ -445,9 +473,10 @@ function App() {
     }
   }
   async function update(next, message, options = {}) {
-    if (await persist({ ...store, [store.mode]: next }, options)) {
+    const saved = await persist({ ...store, [store.mode]: next }, options);
+    if (saved) {
       if (message) notify(message);
-      return true;
+      return saved;
     }
     return false;
   }
@@ -471,7 +500,7 @@ function App() {
         return {
           ...latest,
           mode: current.mode,
-          [mode]: mutation(latest[mode]),
+          [mode]: mutation(latest[mode], latest),
         };
       },
     });
@@ -556,15 +585,15 @@ function App() {
       return;
     }
     const mode = store.mode;
-    if (
-      await update(
-        {
-          ...ledger,
-          transactions: ledger.transactions.filter((t) => t.id !== id),
-        },
-        null,
-      )
-    ) {
+    const saved = await update(
+      {
+        ...ledger,
+        transactions: ledger.transactions.filter((t) => t.id !== id),
+      },
+      null,
+    );
+    if (saved) {
+      const categoryCheckpoint = categoryMoves(saved, mode).length;
       // A second tap can arrive after the dialog disappears. Ignore only a
       // repeat at that point, not keyboard activation or a different row.
       deleteTapGuard.current = point
@@ -577,11 +606,17 @@ function App() {
         run: async () => {
           let restored = false;
           if (
-            await mutateLatestLedger(mode, (target) => {
+            await mutateLatestLedger(mode, (target, latest) => {
+              const moves = categoryMoves(latest, mode);
+              if (moves.length < categoryCheckpoint)
+                throw new Error(
+                  "Undo stopped because category history changed. Your ledger is unchanged.",
+                );
               const next = restoreDeletedTransaction(
                 target,
                 deleted,
                 originalIds,
+                moves.slice(categoryCheckpoint),
               );
               restored = next !== target;
               return next;
@@ -1269,7 +1304,9 @@ function App() {
                   <hr />
                   <CategoryManager
                     ledger={ledger}
-                    onSave={(next) => update(next, "Categories updated")}
+                    onSave={(next, categoryMove) =>
+                      update(next, "Categories updated", { categoryMove })
+                    }
                   />
                   <hr />
                   <h3>
@@ -1393,7 +1430,7 @@ function App() {
                     : "status"
               }
             >
-              {notice.error ? (
+              {notice.error || notice.kind === "undo-reset" ? (
                 <CircleHelp size={18} />
               ) : notice.kind === "download" ? (
                 <Download size={18} />
@@ -1643,10 +1680,10 @@ function CategoryManager({ ledger, onSave }) {
     [replacement, setReplacement] = useState("Other"),
     [error, setError] = useState("");
   const names = categoryList(ledger);
-  async function apply(action) {
+  async function apply(action, categoryMove) {
     try {
       setError("");
-      if (await onSave(action())) {
+      if (await onSave(action(), categoryMove)) {
         setName("");
         setEditing(null);
       }
@@ -1731,13 +1768,20 @@ function CategoryManager({ ledger, onSave }) {
                   <button
                     className={editing.remove ? "danger-button" : "primary"}
                     onClick={() =>
-                      apply(() =>
-                        changeCategory(
-                          ledger,
-                          c,
-                          editing.remove ? replacement : editing.name,
-                          { remove: editing.remove },
-                        ),
+                      apply(
+                        () =>
+                          changeCategory(
+                            ledger,
+                            c,
+                            editing.remove ? replacement : editing.name,
+                            { remove: editing.remove },
+                          ),
+                        {
+                          from: c,
+                          to: editing.remove
+                            ? replacement
+                            : editing.name.trim(),
+                        },
                       )
                     }
                   >
@@ -1831,9 +1875,9 @@ function TransactionList({ list, fmt, onEdit, full = false }) {
               className="transaction-row"
               key={t.id}
               onClick={() => onEdit(t)}
-              aria-label={`Edit ${t.description}`}
             >
               <span className="transaction-name">
+                <span className="sr-only">Edit </span>
                 <CategoryIcon category={t.category} />
                 <span>
                   <strong>{t.description}</strong>

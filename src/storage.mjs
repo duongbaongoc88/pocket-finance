@@ -10,12 +10,14 @@ const modes = ["personal", "demo"];
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export const ledgerEpoch = (state, mode) =>
   state.ledgerEpochs?.[mode] || "legacy";
+export const categoryMoves = (state, mode) => state.categoryMoves?.[mode] || [];
 export function resetLedgerEpochs(state) {
   return {
     ...state,
     ledgerEpochs: Object.fromEntries(
       modes.map((mode) => [mode, crypto.randomUUID()]),
     ),
+    categoryMoves: Object.fromEntries(modes.map((mode) => [mode, []])),
   };
 }
 export function assertLedgerEpoch(state, mode, expected) {
@@ -42,6 +44,40 @@ function readEpochs(value) {
     ledgerEpochs: Object.fromEntries(modes.map((mode) => [mode, value[mode]])),
   };
 }
+function readCategoryMoves(value) {
+  if (value === undefined) return {};
+  const validName = (name) =>
+    typeof name === "string" &&
+    name.trim() === name &&
+    name.length > 0 &&
+    name.length <= 40 &&
+    !Object.hasOwn(Object.prototype, name);
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    modes.some(
+      (mode) =>
+        !Array.isArray(value[mode]) ||
+        value[mode].some(
+          (move) =>
+            !move ||
+            !validName(move.from) ||
+            !validName(move.to) ||
+            move.from === move.to,
+        ),
+    )
+  )
+    throw new Error("Invalid category history");
+  return {
+    categoryMoves: Object.fromEntries(
+      modes.map((mode) => [
+        mode,
+        value[mode].map(({ from, to }) => ({ from, to })),
+      ]),
+    ),
+  };
+}
 export function readState(raw) {
   if (!raw)
     return { mode: "demo", personal: emptyLedger(), demo: demoLedger() };
@@ -52,6 +88,7 @@ export function readState(raw) {
     return {
       mode: parsed.mode,
       ...readEpochs(parsed.ledgerEpochs),
+      ...readCategoryMoves(parsed.categoryMoves),
       personal: validateLedger(parsed.personal),
       demo: validateLedger(parsed.demo),
     };
@@ -225,7 +262,12 @@ function mergeLedger(base, next, latest) {
     categoryTypes,
   });
 }
-export function mergeState(base, next, latest, { replaceMode } = {}) {
+export function mergeState(
+  base,
+  next,
+  latest,
+  { replaceMode, categoryMove } = {},
+) {
   if (base.recovery || latest.recovery)
     throw new Error(
       "Saving is locked to protect unreadable data. Export the original or restore a backup first.",
@@ -234,6 +276,9 @@ export function mergeState(base, next, latest, { replaceMode } = {}) {
     mode: next.mode,
     ledgerEpochs: Object.fromEntries(
       modes.map((mode) => [mode, ledgerEpoch(latest, mode)]),
+    ),
+    categoryMoves: Object.fromEntries(
+      modes.map((mode) => [mode, categoryMoves(latest, mode)]),
     ),
   };
   for (const mode of modes) {
@@ -247,10 +292,28 @@ export function mergeState(base, next, latest, { replaceMode } = {}) {
       // This is an explicit replacement, even if its contents are identical.
       // Old drafts and Undo operations must not cross this boundary.
       result.ledgerEpochs[mode] = crypto.randomUUID();
+      result.categoryMoves[mode] = [];
     } else if (ledgerEpoch(base, mode) !== ledgerEpoch(latest, mode)) {
       if (!equal(base[mode], next[mode])) conflict();
       result[mode] = latest[mode];
     } else result[mode] = mergeLedger(base[mode], next[mode], latest[mode]);
+  }
+  if (categoryMove && categoryMove.from !== categoryMove.to) {
+    const { from, to } = categoryMove;
+    const names = categoryList(result[next.mode]);
+    if (
+      !categoryList(base[next.mode]).includes(from) ||
+      names.includes(from) ||
+      !names.includes(to)
+    )
+      conflict();
+    // Record only successful category changes under the same write lock.
+    // A delete Undo starts at its own checkpoint, so reusing an old name
+    // cannot redirect a later deletion through an earlier category's moves.
+    result.categoryMoves[next.mode] = [
+      ...categoryMoves(latest, next.mode),
+      { from, to },
+    ];
   }
   return result;
 }

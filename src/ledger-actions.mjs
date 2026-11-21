@@ -5,7 +5,12 @@ import {
 } from "./finance.mjs";
 
 // Run against the latest ledger while holding the shared storage lock.
-export function restoreDeletedTransaction(ledger, deleted, originalIds) {
+export function restoreDeletedTransaction(
+  ledger,
+  deleted,
+  originalIds,
+  categoryMoves = [],
+) {
   if (
     ledger.transactions.some(
       (t) =>
@@ -14,11 +19,18 @@ export function restoreDeletedTransaction(ledger, deleted, originalIds) {
     )
   )
     return ledger;
-  if (!categoryList(ledger).includes(deleted.category))
+  const category = categoryMoves.reduce(
+    (current, move) => (current === move.from ? move.to : current),
+    deleted.category,
+  );
+  if (!categoryList(ledger).includes(category))
     throw new Error(
       "Undo stopped because this transaction’s category was removed. Your ledger is unchanged.",
     );
-  return { ...ledger, transactions: [...ledger.transactions, deleted] };
+  return {
+    ...ledger,
+    transactions: [...ledger.transactions, { ...deleted, category }],
+  };
 }
 
 const contents = (t) =>

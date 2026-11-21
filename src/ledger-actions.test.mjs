@@ -31,6 +31,21 @@ const ledger = (transactions) => ({
   transactions,
 });
 
+test("delete Undo refuses unknown category changes without guessing or changing the ledger", () => {
+  const current = ledger([]);
+  const before = JSON.stringify(current);
+  assert.throws(
+    () =>
+      restoreDeletedTransaction(
+        current,
+        { ...transaction("missing"), category: "Gym" },
+        new Set(),
+      ),
+    /category was removed/,
+  );
+  assert.equal(JSON.stringify(current), before);
+});
+
 test("reused bank references never hide an unrelated charge or block delete Undo", () => {
   const parse = (csv) => {
     const file = readCSV(csv);

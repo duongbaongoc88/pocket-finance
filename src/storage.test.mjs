@@ -7,7 +7,9 @@ import {
   ledgerEpoch,
   resetLedgerEpochs,
   assertLedgerEpoch,
+  categoryMoves,
 } from "./storage.mjs";
+import { addCategory, changeCategory } from "./categories.mjs";
 import { restoreDeletedTransaction, undoImport } from "./ledger-actions.mjs";
 const t = (id, description = id) => ({
   id,
@@ -209,6 +211,178 @@ test("recovery replaces both ledger identities without changing financial data o
 test("unreadable ledger identities stay read-only with the original intact", () => {
   for (const ledgerEpochs of [null, [], {}, { personal: 42, demo: "legacy" }]) {
     const raw = JSON.stringify({ ...state(), ledgerEpochs });
+    const result = readState(raw);
+    assert.equal(result.recovery.raw, raw);
+    assert.throws(
+      () => assertLedgerEpoch(result, "personal", "legacy"),
+      /no longer available/,
+    );
+  }
+});
+
+test("deleted Undo follows cross-tab category renames and chosen replacements through reloads", () => {
+  for (const remove of [false, true]) {
+    const before = resetLedgerEpochs(state());
+    before.personal = addCategory(before.personal, "Gym");
+    const deleted = {
+      ...t("membership"),
+      category: "Gym",
+      note: "Keep this note",
+    };
+    const original = JSON.stringify(deleted);
+    const checkpoint = categoryMoves(before, "personal").length;
+    const renamed = mergeState(
+      before,
+      {
+        ...before,
+        personal: changeCategory(before.personal, "Gym", "Fitness"),
+      },
+      before,
+      { categoryMove: { from: "Gym", to: "Fitness" } },
+    );
+    const target = remove ? "Other" : "Exercise";
+    const next = {
+      ...renamed,
+      personal: changeCategory(renamed.personal, "Fitness", target, { remove }),
+    };
+    const current = readState(
+      JSON.stringify(
+        mergeState(renamed, next, renamed, {
+          categoryMove: { from: "Fitness", to: target },
+        }),
+      ),
+    );
+    const staleOtherMode = structuredClone(before);
+    staleOtherMode.demo.currency = "USD";
+    const saved = mergeState(before, staleOtherMode, current);
+    assert.equal(saved.demo.currency, "USD");
+    assert.deepEqual(
+      categoryMoves(saved, "personal"),
+      categoryMoves(current, "personal"),
+    );
+    assert.doesNotThrow(() =>
+      assertLedgerEpoch(saved, "personal", ledgerEpoch(before, "personal")),
+    );
+    const restored = restoreDeletedTransaction(
+      saved.personal,
+      deleted,
+      new Set([deleted.id]),
+      categoryMoves(saved, "personal").slice(checkpoint),
+    );
+    assert.deepEqual(restored.transactions, [{ ...deleted, category: target }]);
+    assert.equal(JSON.stringify(deleted), original);
+    assert.deepEqual(restored.budgets, saved.personal.budgets);
+    assert.equal(Object.hasOwn(restored, "categoryMoves"), false);
+  }
+});
+
+test("category checkpoints distinguish reused names and multiple pending deletions", () => {
+  let current = resetLedgerEpochs(state());
+  current.personal = addCategory(current.personal, "Gym");
+  const first = { ...t("old-gym"), category: "Gym" },
+    checkpointA = 0;
+  const rename = (from, to) => {
+    const next = {
+      ...current,
+      personal: changeCategory(current.personal, from, to),
+    };
+    current = mergeState(current, next, current, {
+      categoryMove: { from, to },
+    });
+  };
+  rename("Gym", "Fitness");
+  const added = { ...current, personal: addCategory(current.personal, "Gym") };
+  current = mergeState(current, added, current);
+  const second = { ...t("new-gym"), category: "Gym" },
+    checkpointB = categoryMoves(current, "personal").length;
+  rename("Gym", "Training");
+  const restoredFirst = restoreDeletedTransaction(
+    current.personal,
+    first,
+    new Set([first.id]),
+    categoryMoves(current, "personal").slice(checkpointA),
+  );
+  const restoredBoth = restoreDeletedTransaction(
+    restoredFirst,
+    second,
+    new Set([second.id]),
+    categoryMoves(current, "personal").slice(checkpointB),
+  );
+  assert.deepEqual(
+    restoredBoth.transactions.map(({ id, category }) => [id, category]),
+    [
+      ["old-gym", "Fitness"],
+      ["new-gym", "Training"],
+    ],
+  );
+  assert.strictEqual(
+    restoreDeletedTransaction(
+      restoredBoth,
+      first,
+      new Set([first.id]),
+      categoryMoves(current, "personal"),
+    ),
+    restoredBoth,
+  );
+});
+
+test("category history is committed only with a successful category change and resets with ledger replacement", () => {
+  const before = resetLedgerEpochs(state());
+  before.personal = addCategory(before.personal, "Gym");
+  before.personal.transactions = [{ ...t("gym"), category: "Gym" }];
+  const next = {
+    ...before,
+    personal: changeCategory(before.personal, "Gym", "Fitness"),
+  };
+  const latest = structuredClone(before);
+  latest.personal.transactions[0].amount = 200;
+  const untouched = JSON.stringify(latest);
+  assert.throws(
+    () =>
+      mergeState(before, next, latest, {
+        categoryMove: { from: "Gym", to: "Fitness" },
+      }),
+    /another tab/,
+  );
+  assert.equal(JSON.stringify(latest), untouched);
+  assert.throws(
+    () =>
+      mergeState(before, before, before, {
+        categoryMove: { from: "Gym", to: "Other" },
+      }),
+    /another tab/,
+  );
+  const renamed = mergeState(before, next, before, {
+    categoryMove: { from: "Gym", to: "Fitness" },
+  });
+  const cleared = mergeState(
+    renamed,
+    { ...renamed, personal: emptyLedger() },
+    renamed,
+    { replaceMode: "personal" },
+  );
+  assert.deepEqual(categoryMoves(cleared, "personal"), []);
+  assert.deepEqual(categoryMoves(resetLedgerEpochs(renamed), "personal"), []);
+  assert.throws(
+    () =>
+      assertLedgerEpoch(cleared, "personal", ledgerEpoch(renamed, "personal")),
+    /no longer available/,
+  );
+});
+
+test("legacy category history defaults safely and malformed history preserves original storage read-only", () => {
+  assert.deepEqual(
+    categoryMoves(readState(JSON.stringify(state())), "personal"),
+    [],
+  );
+  for (const categoryMoves of [
+    null,
+    [],
+    {},
+    { personal: [{ from: "Gym", to: "" }], demo: [] },
+    { personal: [{ from: "Gym", to: "Gym" }], demo: [] },
+  ]) {
+    const raw = JSON.stringify({ ...state(), categoryMoves });
     const result = readState(raw);
     assert.equal(result.recovery.raw, raw);
     assert.throws(
