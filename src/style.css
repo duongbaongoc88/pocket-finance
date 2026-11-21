@@ -122,6 +122,13 @@ p {
   display: flex;
   flex-direction: column;
   z-index: 10;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scroll-padding-block: 20px;
+}
+.sidebar > * {
+  flex-shrink: 0;
 }
 .brand {
   display: flex;
@@ -1624,6 +1631,9 @@ textarea {
   .transaction-table-header > span:nth-child(2) {
     display: none;
   }
+  .mobile-category {
+    display: inline;
+  }
   .panel-heading {
     padding: 19px 18px 0;
   }
@@ -3042,10 +3052,13 @@ textarea {
     overflow: hidden;
   }
   .main-area {
+    /* Contain absolute assistive text in off-screen rows within this scrollport. */
+    position: relative;
     grid-row: 1;
     min-height: 0;
     min-width: 0;
     overflow-y: auto;
+    overscroll-behavior-y: contain;
     scrollbar-gutter: stable;
   }
   .mobile-nav {

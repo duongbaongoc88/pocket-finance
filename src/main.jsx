@@ -194,6 +194,8 @@ function App() {
   const sorted = ledger.transactions
     .filter((t) => t.date.startsWith(month))
     .sort((a, b) => b.date.localeCompare(a.date));
+  const incomeCount = sorted.filter((t) => t.type === "income").length;
+  const expenseCount = sorted.length - incomeCount;
   const monthName = new Date(month + "-01T12:00:00").toLocaleDateString(
     "en-US",
     { month: "long", year: "numeric" },
@@ -817,7 +819,7 @@ function App() {
                 <p>
                   {store.recovery.message}
                   {store.recovery.skipped > 0
-                    ? ` ${store.recovery.skipped} invalid record(s) skipped in this read-only view.`
+                    ? ` ${store.recovery.skipped} invalid record${store.recovery.skipped === 1 ? "" : "s"} skipped in this read-only view.`
                     : ""}
                 </p>
                 <div className="recovery-actions">
@@ -979,14 +981,14 @@ function App() {
                     value={fmt(stats.income)}
                     icon={ArrowDownLeft}
                     tone="green"
-                    foot={`${sorted.filter((t) => t.type === "income").length} income transactions`}
+                    foot={`${incomeCount} income transaction${incomeCount === 1 ? "" : "s"}`}
                   />
                   <Stat
                     label="Money out"
                     value={fmt(stats.spending)}
                     icon={ArrowUpRight}
                     tone="orange"
-                    foot={`${sorted.filter((t) => t.type === "expense").length} expense transactions`}
+                    foot={`${expenseCount} expense transaction${expenseCount === 1 ? "" : "s"}`}
                   />
                   <Stat
                     label="Savings rate"
@@ -1653,9 +1655,8 @@ function App() {
               <button className="secondary" onClick={backup}>
                 <Download size={16} /> Back up first
               </button>
-              <button
-                className="danger-button filled"
-                onClick={async () => {
+              <LedgerReplacementButton
+                onConfirm={async () => {
                   if (
                     await update(
                       modal.type === "clear"
@@ -1685,18 +1686,51 @@ function App() {
                         : monthKey(),
                     );
                     setModal(null);
+                    return true;
                   }
+                  return false;
                 }}
               >
                 {modal.type === "clear"
                   ? "Clear ledger"
                   : "Replace and restore"}
-              </button>
+              </LedgerReplacementButton>
             </div>
           </Modal>
         )}
       </div>
     </DialogFocus.Provider>
+  );
+}
+function LedgerReplacementButton({ onConfirm, children }) {
+  const submitted = useRef(false);
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      className="danger-button filled"
+      disabled={busy}
+      aria-busy={busy}
+      onClick={async () => {
+        // Claim synchronously: React may not disable the button before another
+        // activation arrives. A successful confirmation stays consumed until
+        // its dialog unmounts; a rejected write can be retried.
+        if (submitted.current) return;
+        submitted.current = true;
+        setBusy(true);
+        let saved = false;
+        try {
+          saved = Boolean(await onConfirm());
+        } finally {
+          if (!saved) {
+            submitted.current = false;
+            setBusy(false);
+          }
+        }
+      }}
+    >
+      {children}
+    </button>
   );
 }
 function CategoryManager({ ledger, onSave }) {
@@ -2106,7 +2140,9 @@ function Donut({ spending, total, fmt }) {
       <div className="donut-center">
         <span>Total expenses</span>
         {fmt(total).length <= 12 && <strong>{fmt(total)}</strong>}
-        <small>{spending.length} categories</small>
+        <small>
+          {spending.length} {spending.length === 1 ? "category" : "categories"}
+        </small>
       </div>
       {fmt(total).length > 12 && (
         <strong className="donut-exact-total money-amount">{fmt(total)}</strong>

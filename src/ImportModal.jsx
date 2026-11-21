@@ -286,8 +286,9 @@ export default function CSVImportModal({
           </div>
           {dates.ambiguous > 0 && (
             <div className="alert">
-              {dates.ambiguous} dates could be read two ways. Choose the
-              statement’s date order and check the preview before importing.
+              {dates.ambiguous} {dates.ambiguous === 1 ? "date" : "dates"} could
+              be read two ways. Choose the statement’s date order and check the
+              preview before importing.
             </div>
           )}
           {currency === "VND" && (
@@ -378,7 +379,10 @@ export default function CSVImportModal({
           )}
           {!!result.invalid.length && (
             <div className="alert error">
-              <strong>{result.invalid.length} rows cannot be imported.</strong>
+              <strong>
+                {result.invalid.length}{" "}
+                {result.invalid.length === 1 ? "row" : "rows"} cannot be imported.
+              </strong>
               <ul>
                 {result.invalid.slice(0, 15).map((r) => (
                   <li key={r.row}>
@@ -389,7 +393,8 @@ export default function CSVImportModal({
               {result.invalid.length > 15 && (
                 <p>
                   Review your file for the remaining{" "}
-                  {result.invalid.length - 15} invalid rows.
+                  {result.invalid.length - 15} invalid{" "}
+                  {result.invalid.length === 16 ? "row" : "rows"}.
                 </p>
               )}
               <label>
@@ -398,15 +403,25 @@ export default function CSVImportModal({
                   checked={skipInvalid}
                   onChange={(e) => setSkipInvalid(e.target.checked)}
                 />
-                Skip these invalid rows and import only the valid rows.
+                Skip{" "}
+                {result.invalid.length === 1
+                  ? "this invalid row"
+                  : "these invalid rows"}{" "}
+                and import only the valid{" "}
+                {result.valid.length === 1 ? "row" : "rows"}.
               </label>
             </div>
           )}
           {!!result.valid.length && (
             <>
               <h3 className="preview-heading">
-                Review rows {previewPage * 50 + 1}–
-                {Math.min((previewPage + 1) * 50, result.valid.length)} of{" "}
+                Review{" "}
+                {Math.min(50, result.valid.length - previewPage * 50) === 1
+                  ? "row"
+                  : "rows"}{" "}
+                {previewPage * 50 + 1}
+                {result.valid.length - previewPage * 50 > 1 &&
+                  `–${Math.min((previewPage + 1) * 50, result.valid.length)}`} of{" "}
                 {result.valid.length}
               </h3>
               <div className="import-preview">

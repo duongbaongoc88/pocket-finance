@@ -49,13 +49,15 @@ export function dateOrderError(dates, order) {
     return (
       "Day-first conflicts with " +
       dates.monthOnly +
-      " dates that can only be month-first. Choose month-first or correct the file; do not skip these rows."
+      (dates.monthOnly === 1 ? " date" : " dates") +
+      " that can only be month-first. Choose month-first or correct the file; do not skip these rows."
     );
   if (order === "month" && dates.dayOnly)
     return (
       "Month-first conflicts with " +
       dates.dayOnly +
-      " dates that can only be day-first. Choose day-first or correct the file; do not skip these rows."
+      (dates.dayOnly === 1 ? " date" : " dates") +
+      " that can only be day-first. Choose day-first or correct the file; do not skip these rows."
     );
   return "";
 }
