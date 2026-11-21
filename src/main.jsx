@@ -268,7 +268,7 @@ function App() {
             ? ledger.transactions.map((x) => (x.id === t.id ? t : x))
             : [...ledger.transactions, t],
         },
-        exists ? "Transaction updated" : "Transaction added",
+        `${exists ? "Transaction updated" : "Transaction added"} · ${new Date(t.date + "T12:00:00").toLocaleDateString("en-US", { month: "long", year: "numeric" })}`,
       )
     ) {
       setMonth(t.date.slice(0, 7));
@@ -866,6 +866,26 @@ function App() {
                       )}
                     </strong>
                   </div>
+                  <div
+                    className={
+                      budgetTotal && stats.spending > budgetTotal
+                        ? "budget-over-total"
+                        : "budget-left-total"
+                    }
+                  >
+                    <span>
+                      {budgetTotal
+                        ? stats.spending > budgetTotal
+                          ? "Monthly budget over"
+                          : "Monthly budget left"
+                        : "Monthly budget"}
+                    </span>
+                    <strong>
+                      {budgetTotal
+                        ? fmt(Math.abs(budgetTotal - stats.spending))
+                        : "Not set"}
+                    </strong>
+                  </div>
                   <button
                     className="secondary"
                     onClick={() => setModal({ type: "budget" })}
@@ -1069,6 +1089,7 @@ function App() {
         {modal?.type === "transaction" && (
           <TransactionModal
             transaction={modal.transaction}
+            selectedMonth={month}
             currency={ledger.currency}
             categoryNames={categoryNames}
             categoryOptions={{
@@ -1468,8 +1489,11 @@ function BudgetMeter({ category, limit, spent, fmt }) {
         </span>
         <span>{limit ? `of ${fmt(limit)}` : "Set a budget"}</span>
       </div>
-      {percent > 100 && (
-        <div className="over-budget">{fmt(spent - limit)} over budget</div>
+      {!!limit && (
+        <div className={percent > 100 ? "over-budget" : "budget-left"}>
+          {fmt(Math.abs(limit - spent))}{" "}
+          {percent > 100 ? "over budget" : "left"}
+        </div>
       )}
     </div>
   );
@@ -1592,7 +1616,7 @@ function Donut({ spending, total, fmt }) {
       </svg>
       <div className="donut-center">
         <span>Total expenses</span>
-        <strong>{fmt(total, true)}</strong>
+        <strong>{fmt(total)}</strong>
         <small>{spending.length} categories</small>
       </div>
     </div>
@@ -1704,6 +1728,7 @@ function Modal({ title, children, onClose, wide = false, dirty = false }) {
 }
 function TransactionModal({
   transaction,
+  selectedMonth = monthKey(),
   currency,
   categoryNames = categories,
   categoryOptions = {
@@ -1723,7 +1748,7 @@ function TransactionModal({
         amount: "",
         description: "",
         category: categoryOptions.expense[0] || "Other",
-        date: today(),
+        date: selectedMonth === monthKey() ? today() : selectedMonth + "-01",
         note: "",
       },
     ),
