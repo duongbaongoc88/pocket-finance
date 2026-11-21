@@ -350,6 +350,15 @@ main {
   font-size: 12px;
   margin-top: 9px;
 }
+.heading-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.heading-actions > button {
+  min-height: 44px;
+}
 .primary,
 .secondary,
 .danger-button,
@@ -1867,7 +1876,7 @@ textarea {
     width: 100%;
   }
   .heading-actions .primary {
-    min-height: 40px;
+    min-height: 44px;
     font-size: 12px;
   }
   .period-row {
@@ -2286,6 +2295,10 @@ textarea {
   gap: 8px;
   flex-wrap: wrap;
   margin-top: 14px;
+}
+.recovery-confirmation {
+  min-height: 44px;
+  cursor: pointer;
 }
 .alert.error p {
   color: var(--red);

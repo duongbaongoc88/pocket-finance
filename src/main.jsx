@@ -126,6 +126,7 @@ function App() {
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all"),
     [categoryFilter, setCategoryFilter] = useState("all"),
+    [recoveryDownloadRequested, setRecoveryDownloadRequested] = useState(false),
     [recoveryExported, setRecoveryExported] = useState(false);
   const ledger = store[store.mode],
     demo = store.mode === "demo",
@@ -250,6 +251,7 @@ function App() {
         observedRaw.current = raw;
         const incoming = readState(raw);
         setStore((current) => ({ ...incoming, mode: current.mode }));
+        setRecoveryDownloadRequested(false);
         setRecoveryExported(false);
       } catch {}
     };
@@ -474,16 +476,14 @@ function App() {
     }
   }
   function exportOriginal() {
-    if (store.recovery?.raw !== null) {
-      download(
+    if (typeof store.recovery?.raw === "string") {
+      requestDownload(
         store.recovery.raw,
         `pocket-original-${today()}.json`,
         "application/json",
+        "Original data",
       );
-      setRecoveryExported(true);
-      notify(
-        "Original data downloaded. You can now choose to use the recovered ledger.",
-      );
+      setRecoveryDownloadRequested(true);
     }
   }
   async function acceptRecovery() {
@@ -491,6 +491,7 @@ function App() {
       recoveryExported &&
       (await persist(store, { recoverRaw: store.recovery.raw }))
     ) {
+      setRecoveryDownloadRequested(false);
       setRecoveryExported(false);
       setUndoActions([]);
       notify(
@@ -498,33 +499,40 @@ function App() {
       );
     }
   }
-  function download(content, name, type) {
+  function requestDownload(content, name, type, label) {
     const url = URL.createObjectURL(new Blob([content], { type }));
     const a = document.createElement("a");
     a.href = url;
     a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    // Anchor downloads cannot report whether the user saved or canceled.
+    // Never claim completion or unlock recovery based on the request alone.
+    setNotice({
+      text: `${label} download requested. Check that the file was saved.`,
+      error: false,
+      kind: "download",
+    });
   }
   function exportCSV() {
     if (!ledger.transactions.length) {
       notify("Add a transaction before exporting.", true);
       return;
     }
-    download(
+    requestDownload(
       toCSV(ledger.transactions),
       `pocket-transactions-${today()}.csv`,
       "text/csv;charset=utf-8",
+      "CSV",
     );
-    notify("All transactions exported");
   }
   function backup() {
-    download(
+    requestDownload(
       JSON.stringify(ledger, null, 2),
       `pocket-${demo ? "demo" : "backup"}-${today()}.json`,
       "application/json",
+      "Backup",
     );
-    notify("Backup downloaded");
   }
   async function restore(file) {
     if (!file) return;
@@ -651,6 +659,16 @@ function App() {
                     Restore a backup
                   </button>
                 </div>
+                {recoveryDownloadRequested && (
+                  <label className="recovery-confirmation">
+                    <input
+                      type="checkbox"
+                      checked={recoveryExported}
+                      onChange={(e) => setRecoveryExported(e.target.checked)}
+                    />
+                    I checked that the original data file was saved.
+                  </label>
+                )}
               </div>
             )}
             {demo && (
@@ -687,6 +705,14 @@ function App() {
                 </p>
               </div>
               <div className="heading-actions">
+                {page === "budgets" && (
+                  <button
+                    className="secondary"
+                    onClick={() => setModal({ type: "budget" })}
+                  >
+                    <Pencil size={16} /> Edit budgets
+                  </button>
+                )}
                 {page !== "settings" && (
                   <button
                     className="primary"
@@ -1058,12 +1084,6 @@ function App() {
                         : "Not set"}
                     </strong>
                   </div>
-                  <button
-                    className="secondary"
-                    onClick={() => setModal({ type: "budget" })}
-                  >
-                    <Pencil size={16} /> Edit budgets
-                  </button>
                 </section>
                 <div className="budget-cards">
                   {expenseNames.map((category) => (
@@ -1161,7 +1181,10 @@ function App() {
                   <div className="setting-action">
                     <div>
                       <strong>Back up your ledger</strong>
-                      <span>All transactions, budgets, and preferences.</span>
+                      <span>
+                        All transactions, budgets, and preferences. Check that
+                        the file was saved before clearing or replacing data.
+                      </span>
                     </div>
                     <button className="secondary" onClick={backup}>
                       <Download size={16} /> Backup
@@ -1244,7 +1267,13 @@ function App() {
               className={`toast ${notice.error ? "toast-error" : ""}`}
               role={notice.error ? "alert" : "status"}
             >
-              {notice.error ? <CircleHelp size={18} /> : <Check size={18} />}
+            {notice.error ? (
+              <CircleHelp size={18} />
+            ) : notice.kind === "download" ? (
+              <Download size={18} />
+            ) : (
+              <Check size={18} />
+            )}
               <span>{notice.text}</span>
               <button
                 aria-label="Dismiss notification"
@@ -1410,7 +1439,7 @@ function App() {
               {modal.type === "clear"
                 ? "This removes all transactions and budgets from your current ledger. Your other ledger is not affected."
                 : "The backup will replace all transactions, budgets, and currency settings in your current ledger."}{" "}
-              Download a backup first if you want to keep your current data.
+              Save and check a backup first if you want to keep your current data.
             </p>
             <div className="modal-actions">
               <button className="secondary" onClick={backup}>
