@@ -39,6 +39,7 @@ export default function CSVImportModal({
     changeButton = useRef(null),
     fileInput = useRef(null),
     fileFocus = useRef(null);
+  const currencyHint = "Confirm the statement currency to continue.";
   useLayoutEffect(() => {
     // Loading hides the file input. Keep focus inside the review unless the
     // user already moved to another control during an async read.
@@ -58,6 +59,28 @@ export default function CSVImportModal({
         headerInput.current?.focus();
     }
   }, [source, error]);
+  function keepFocusedControlVisible() {
+    const dialog = headerInput.current?.closest("dialog"),
+      footer = dialog?.querySelector(".import-actions"),
+      focused = document.activeElement;
+    if (
+      !dialog ||
+      !footer ||
+      !focused?.matches("input,select,textarea,button") ||
+      !dialog.contains(focused) ||
+      footer.contains(focused)
+    )
+      return;
+    // Validation can add content above a focused mapping without moving focus.
+    // Scroll only this dialog, accounting for its overlaid action area.
+    const bounds = dialog.getBoundingClientRect(),
+      rect = focused.getBoundingClientRect(),
+      top = bounds.top + dialog.clientTop + 12,
+      bottom = Math.min(bounds.bottom - dialog.clientTop, footer.getBoundingClientRect().top) - 12;
+    if (rect.bottom > bottom) dialog.scrollTop += rect.bottom - bottom;
+    else if (rect.top < top) dialog.scrollTop += rect.top - top;
+  }
+  useLayoutEffect(keepFocusedControlVisible);
   const fieldsReady =
     mapping.date &&
     mapping.description &&
@@ -194,6 +217,7 @@ export default function CSVImportModal({
       onClose={onClose}
       wide
       dirty={!!source || loading}
+      onFocus={keepFocusedControlVisible}
     >
       <p className="modal-description">
         Import into your {currency} ledger. No currency conversion is performed.
@@ -231,7 +255,7 @@ export default function CSVImportModal({
         </label>
       </div>
       {loading && (
-        <p className="helper" role="status">
+        <p className="helper">
           Reading CSV…
         </p>
       )}
@@ -286,6 +310,7 @@ export default function CSVImportModal({
             <button
               ref={changeButton}
               className="text-button"
+              aria-label={confirmed ? "Change file" : `Change file. ${currencyHint}`}
               onClick={() => fileInput.current?.click()}
             >
               Change
@@ -595,27 +620,37 @@ export default function CSVImportModal({
         </div>
       )}
       <div className="modal-actions import-actions">
-        <div className="import-totals" aria-live="polite">
-          {source && !fieldsReady && (
-            <span className="error-text">
-              Missing required columns — review the mappings above.
+        <div className="import-totals">
+          <div
+            className="import-live-summary"
+            aria-live="polite"
+            aria-atomic="true"
+            aria-busy={loading}
+          >
+            {source && !fieldsReady && (
+              <span className="error-text">
+                Missing required columns — review the mappings above.
+              </span>
+            )}
+            {!!dateConflict && (
+              <span className="error-text">
+                Date order conflicts with this file; change it before importing.
+              </span>
+            )}
+            <strong>
+              {incoming.length} ready ·{" "}
+              {skipDuplicates ? result.valid.length - incoming.length : 0} skipped
+            </strong>
+            <span>
+              Money in {money(income, currency)} · Money out{" "}
+              {money(expenses, currency)}
             </span>
-          )}
-          {!!dateConflict && (
-            <span className="error-text">
-              Date order conflicts with this file; change it before importing.
-            </span>
-          )}
-          <strong>
-            {incoming.length} ready ·{" "}
-            {skipDuplicates ? result.valid.length - incoming.length : 0} skipped
-          </strong>
-          <span>
-            Money in {money(income, currency)} · Money out{" "}
-            {money(expenses, currency)}
-          </span>
+          </div>
+          {/* Change exposes this step with native focus, without queued echoes. */}
           {!confirmed && source && (
-            <span>Confirm the statement currency to continue.</span>
+            <span id="import-currency-hint" aria-hidden="true">
+              {currencyHint}
+            </span>
           )}
         </div>
         <button

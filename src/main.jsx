@@ -146,6 +146,7 @@ function App() {
     demo = store.mode === "demo",
     stats = totals(ledger.transactions, month),
     spending = byCategory(ledger.transactions, month),
+    otherSpending = spending.slice(3).reduce((sum, [, value]) => sum + value, 0),
     budget = ledger.budgets[month] || {},
     budgetTotal = Object.values(budget).reduce((a, b) => a + b, 0);
   const categoryNames = categoryList(ledger),
@@ -1082,7 +1083,12 @@ function App() {
                           }}
                         >
                           <i className={`cat-dot c${i}`} />
-                          <span>{name}</span>
+                          <span className="category-legend-details">
+                            <span>{name}</span>
+                            <span className="category-legend-amount">
+                              {fmt(value)}
+                            </span>
+                          </span>
                           <strong>
                             {Math.round((value / stats.spending) * 100)}%
                           </strong>
@@ -1091,15 +1097,14 @@ function App() {
                       {spending.length > 3 && (
                         <div>
                           <i className="cat-dot c3" />
-                          <span>Everything else</span>
+                          <span className="category-legend-details">
+                            <span>Everything else</span>
+                            <span className="category-legend-amount">
+                              {fmt(otherSpending)}
+                            </span>
+                          </span>
                           <strong>
-                            {Math.round(
-                              (spending
-                                .slice(3)
-                                .reduce((s, [, v]) => s + v, 0) /
-                                stats.spending) *
-                                100,
-                            )}
+                            {Math.round((otherSpending / stats.spending) * 100)}
                             %
                           </strong>
                         </div>
@@ -2222,7 +2227,7 @@ function dialogControls(dialog) {
       getComputedStyle(control).visibility === "visible",
   );
 }
-function Modal({ title, children, onClose, wide = false, dirty = false }) {
+function Modal({ title, children, onClose, wide = false, dirty = false, onFocus }) {
   const ref = useRef();
   const context = React.useContext(DialogFocus);
   const focusTarget = context?.focus.current,
@@ -2291,6 +2296,7 @@ function Modal({ title, children, onClose, wide = false, dirty = false }) {
     <dialog
       ref={ref}
       className={`modal ${wide ? "wide" : ""}`}
+      onFocus={onFocus}
       onKeyDown={(e) => {
         if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
         const dialog = ref.current;
@@ -2318,6 +2324,12 @@ function Modal({ title, children, onClose, wide = false, dirty = false }) {
         if (e.target !== e.currentTarget) return;
         e.preventDefault();
         requestClose();
+      }}
+      onClose={(e) => {
+        // Repeated platform close requests can be non-cancelable. Unmount
+        // the closed editor too, so its opener can create a fresh dialog.
+        // Ignore a queued close from an earlier effect cleanup/reopening.
+        if (e.target === e.currentTarget && !e.currentTarget.open) onClose();
       }}
       onClick={(e) => {
         if (e.target === ref.current) {

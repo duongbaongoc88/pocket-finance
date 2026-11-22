@@ -820,6 +820,7 @@ main {
 .category-legend > button,
 .category-legend > div {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 8px;
   font-size: 12px;
@@ -835,10 +836,22 @@ main {
 }
 .category-legend strong {
   margin-left: auto;
+  flex-shrink: 0;
   font-weight: 500;
 }
 .category-legend span {
   color: var(--text-muted);
+}
+.category-legend .category-legend-details {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.category-legend .category-legend-amount {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 .recent-panel .panel-heading {
   padding-bottom: 19px;
@@ -2721,6 +2734,10 @@ textarea {
   font-size: 12px;
   line-height: 1.7;
 }
+.import-live-summary {
+  display: grid;
+  gap: 6px;
+}
 .modal-feedback {
   position: sticky;
   top: -24px;
@@ -2729,7 +2746,8 @@ textarea {
   box-shadow: 0 4px 10px white;
   line-height: 1.7;
 }
-.import-totals > span {
+.import-totals > span,
+.import-live-summary > span {
   color: var(--text-muted);
 }
 .preview-heading {
