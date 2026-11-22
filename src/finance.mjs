@@ -126,6 +126,19 @@ export function parseEntryAmount(value, currency) {
   if (usesDotThousands(text)) text = text.replaceAll(".", "");
   return parseAmount(text);
 }
+export const budgetLimitMax = (currency) =>
+  currency === "VND" ? 1e15 : 999999999999.99;
+export function budgetLimitError(value, currency) {
+  if (String(value ?? "").trim() === "") return "";
+  const n = parseEntryAmount(value, currency);
+  // Stay well below the point where a double's spacing can change a cent.
+  // Validate the original input before blur formatting can round it.
+  if (n === null || n < 0 || n > budgetLimitMax(currency))
+    return `Enter a limit from 0 to ${money(budgetLimitMax(currency), currency)}.`;
+  if (currency === "VND" && !Number.isInteger(n))
+    return "Use whole đồng amounts.";
+  return "";
+}
 export function usesDotThousands(value) {
   const text = amountText(value)
     .replace(/^([\d.,]+)-$/, "-$1")

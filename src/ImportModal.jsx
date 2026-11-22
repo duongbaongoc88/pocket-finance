@@ -31,15 +31,26 @@ export default function CSVImportModal({
     [categoryMapping, setCategoryMapping] = useState({}),
     [confirmed, setConfirmed] = useState(false),
     [skipInvalid, setSkipInvalid] = useState(false),
-    [previewPage, setPreviewPage] = useState(0);
+    [previewPage, setPreviewPage] = useState(0),
+    [reconfirmation, setReconfirmation] = useState(null),
+    [announcement, setAnnouncement] = useState(null);
   const file = useRef(null),
     loadVersion = useRef(0),
     loadSettings = useRef(null),
     headerInput = useRef(null),
     changeButton = useRef(null),
     fileInput = useRef(null),
-    fileFocus = useRef(null);
+    fileFocus = useRef(null),
+    reconfirmationId = useRef(0),
+    feedback = useRef({ reset: null, summary: null, id: 0 });
   const currencyHint = "Confirm the statement currency to continue.";
+  function resetConfirmation(announce = true) {
+    setConfirmed(false);
+    setReconfirmation(announce ? {
+      id: ++reconfirmationId.current,
+      text: currencyHint,
+    } : null);
+  }
   useLayoutEffect(() => {
     // Loading hides the file input. Keep focus inside the review unless the
     // user already moved to another control during an async read.
@@ -144,6 +155,33 @@ export default function CSVImportModal({
     expenses = incoming
       .filter((t) => t.type === "expense")
       .reduce((a, t) => a + t.amount, 0);
+  const summary = [
+    !fieldsReady && "Missing required columns: map date, description, and amount or debit and credit.",
+    dateConflict && "Date order conflicts with this file; change it before importing.",
+    mismatched.length > 0 && `Import blocked: ${mismatched.join(", ")} does not match this ${currency} ledger. No conversion is performed.`,
+    `${incoming.length} ready. ${skipDuplicates ? result.valid.length - incoming.length : 0} skipped.`,
+    `Money in ${money(income, currency)}. Money out ${money(expenses, currency)}.`,
+  ].filter(Boolean).join(" ");
+  useLayoutEffect(() => {
+    if (!source || loading) {
+      setAnnouncement(null);
+      return;
+    }
+    const previous = feedback.current,
+      reminder = !!reconfirmation && previous.reset !== reconfirmation.id,
+      changed = previous.summary !== summary;
+    previous.reset = reconfirmation?.id;
+    previous.summary = summary;
+    // One live event owns review feedback. Separate error alerts and financial
+    // live regions would speak ahead of (and sometimes duplicate) the reminder.
+    if (reminder || changed)
+      setAnnouncement({
+        id: ++previous.id,
+        text: `${reminder ? `${currencyHint} ` : ""}${summary}`,
+        polite: !reminder,
+      });
+    else if (!reconfirmation) setAnnouncement(null);
+  }, [source, loading, reconfirmation, summary]);
   async function load(
     selected = file.current,
     newEncoding = encoding,
@@ -177,7 +215,7 @@ export default function CSVImportModal({
     // Keep Change and the preview mounted as keyboard focus moves on blur.
     // Import is blocked until the replacement statement has finished reading.
     setLoading(true);
-    setConfirmed(false);
+    resetConfirmation(false);
     try {
       if (selected.size > 5 * 1024 * 1024)
         throw Error("Choose a CSV smaller than 5 MB.");
@@ -190,7 +228,7 @@ export default function CSVImportModal({
       settings.parsed = parsed;
       setSource({ ...parsed, name: selected.name, encoding: decoded.encoding });
       setMapping(guessMapping(parsed.headers));
-      setConfirmed(false);
+      resetConfirmation();
       setSkipInvalid(false);
       setIncluded([]);
       setCategoryMapping({});
@@ -205,11 +243,11 @@ export default function CSVImportModal({
     }
   }
   function preset(value) {
-    if (value === "vn") {
-      setDateOrder("day");
-    } else if (value === "us") {
-      setDateOrder("month");
-    } else setDateOrder("");
+    const next = value === "vn" ? "day" : value === "us" ? "month" : "";
+    if (next !== dateOrder) {
+      setDateOrder(next);
+      resetConfirmation();
+    }
   }
   return (
     <Modal
@@ -218,15 +256,22 @@ export default function CSVImportModal({
       wide
       dirty={!!source || loading}
       onFocus={keepFocusedControlVisible}
+      announcement={source && !loading ? announcement : null}
     >
       <p className="modal-description">
         Import into your {currency} ledger. No currency conversion is performed.
         Your file stays in this browser.
       </p>
+      {/* A short state cue travels with native focus; the full instruction is
+          still announced once by the live region, without changing Tab order. */}
+      <span id="import-confirmation-state" hidden>
+        Statement currency unconfirmed.
+      </span>
       <div className="form-grid import-file-options">
         <label className="field">
           File encoding
           <select
+            aria-describedby={confirmed ? undefined : "import-confirmation-state"}
             value={encoding}
             onChange={(e) => {
               setEncoding(e.target.value);
@@ -244,6 +289,7 @@ export default function CSVImportModal({
           Header row
           <input
             ref={headerInput}
+            aria-describedby={confirmed ? undefined : "import-confirmation-state"}
             type="number"
             min="1"
             max="1000"
@@ -310,21 +356,22 @@ export default function CSVImportModal({
             <button
               ref={changeButton}
               className="text-button"
-              aria-label={confirmed ? "Change file" : `Change file. ${currencyHint}`}
+              aria-label="Change file"
+              aria-describedby={confirmed ? undefined : "import-confirmation-state"}
               onClick={() => fileInput.current?.click()}
             >
               Change
             </button>
           </div>
           {!fieldsReady && (
-            <div className="alert error" role="alert">
+            <div className="alert error">
               Missing required columns: map date, description, and amount (or
               debit/credit) below. If your file does not contain these columns,
               choose another file.
             </div>
           )}
           {!!dateConflict && (
-            <div className="alert error" role="alert">
+            <div className="alert error">
               {dateConflict}
             </div>
           )}
@@ -347,7 +394,7 @@ export default function CSVImportModal({
                   value={mapping[key] || ""}
                   onChange={(e) => {
                     setMapping({ ...mapping, [key]: e.target.value });
-                    setConfirmed(false);
+                    resetConfirmation();
                     setSkipInvalid(false);
                     setPreviewPage(0);
                   }}
@@ -383,7 +430,7 @@ export default function CSVImportModal({
                 value={dateOrder}
                 onChange={(e) => {
                   setDateOrder(e.target.value);
-                  setConfirmed(false);
+                  resetConfirmation();
                   setSkipInvalid(false);
                 }}
               >
@@ -428,7 +475,12 @@ export default function CSVImportModal({
                 type="checkbox"
                 checked={confirmed}
                 disabled={!!mismatched.length}
-                onChange={(e) => setConfirmed(e.target.checked)}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    setReconfirmation(null);
+                    setConfirmed(true);
+                  } else resetConfirmation();
+                }}
               />
               I confirm these amounts are {currency}; no conversion is needed.
             </label>
@@ -439,7 +491,7 @@ export default function CSVImportModal({
             </p>
           )}
           {!!mismatched.length && (
-            <div className="alert error" role="alert">
+            <div className="alert error">
               Import blocked: {mismatched.join(", ")} does not match this{" "}
               {currency} ledger. Use a separate ledger/browser profile for that
               currency; changing the display currency will not convert existing
@@ -623,8 +675,6 @@ export default function CSVImportModal({
         <div className="import-totals">
           <div
             className="import-live-summary"
-            aria-live="polite"
-            aria-atomic="true"
             aria-busy={loading}
           >
             {source && !fieldsReady && (
@@ -646,7 +696,7 @@ export default function CSVImportModal({
               {money(expenses, currency)}
             </span>
           </div>
-          {/* Change exposes this step with native focus, without queued echoes. */}
+          {/* The modal live region announces this; keep the visual hint quiet. */}
           {!confirmed && source && (
             <span id="import-currency-hint" aria-hidden="true">
               {currencyHint}

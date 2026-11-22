@@ -64,6 +64,8 @@ import {
   usesDotThousands,
   amountFormatError,
   hasLeadingPlus,
+  budgetLimitMax,
+  budgetLimitError,
   withImportSource,
 } from "./finance.mjs";
 import {
@@ -87,6 +89,7 @@ import {
   undoImport,
 } from "./ledger-actions.mjs";
 import CSVImportModal from "./ImportModal.jsx";
+import LiveMessage from "./LiveMessage.jsx";
 import "./style.css";
 
 const categoryIcons = {
@@ -137,6 +140,8 @@ function App() {
     [undoBusy, setUndoBusy] = useState(false),
     [downloadAnnouncements, setDownloadAnnouncements] = useState([]),
     [downloadSpeech, setDownloadSpeech] = useState("\u00a0"),
+    [currencyAnnouncements, setCurrencyAnnouncements] = useState([]),
+    [currencySpeech, setCurrencySpeech] = useState(""),
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all"),
     [categoryFilter, setCategoryFilter] = useState("all"),
@@ -159,6 +164,8 @@ function App() {
   );
   const latestUndoId = activeUndo[0]?.id;
   const downloadAnnouncement = downloadAnnouncements[0];
+  const currencyAnnouncement = currencyAnnouncements[0];
+  const currencyRequestNumber = useRef(0);
   const downloadRequestNumber = useRef(0);
   const observedRaw = useRef(undefined);
   const notificationStack = useRef(null);
@@ -171,13 +178,18 @@ function App() {
   const deleteTapGuard = useRef(null);
   const storeRef = useRef(store);
   const undoActionsRef = useRef(undoActions);
-  const modalFocus = useRef(null);
+  const modalFocus = useRef(null),
+    modalGeneration = useRef(0);
   function setModal(next) {
-    if (next && !modal) {
-      modalFocus.current = document.activeElement;
+    if (next) {
+      if (!document.activeElement?.closest("dialog"))
+        modalFocus.current = document.activeElement;
       setNotice(null);
     }
-    setModalState(next);
+    // Native close is queued. A click can reopen an editor before that event
+    // arrives: mount a fresh instance and ignore old instances' close requests.
+    if (next) setModalState({ ...next, id: ++modalGeneration.current });
+    else setModalState((current) => current === modal ? null : current);
   }
   storeRef.current = store;
   undoActionsRef.current = undoActions;
@@ -210,6 +222,17 @@ function App() {
     const t = setTimeout(() => setNotice(null), 5500);
     return () => clearTimeout(t);
   }, [notice]);
+  useEffect(() => {
+    setCurrencySpeech("");
+    if (!currencyAnnouncement) return;
+    // Keep each update present long enough to be consumed, instead of replacing
+    // a live text node twice in one assistive-technology event batch. The visual
+    // notice still reflects the latest selection immediately.
+    const speak = setTimeout(() => setCurrencySpeech(currencyAnnouncement.text), 250);
+    const advance = setTimeout(() => setCurrencyAnnouncements((queue) =>
+      queue.filter((item) => item.id !== currencyAnnouncement.id)), 2250);
+    return () => { clearTimeout(speak); clearTimeout(advance); };
+  }, [currencyAnnouncement]);
   // Undo belongs to this page session, not a countdown. Checking another tab
   // or app must not silently discard the chance to restore a transaction.
   useLayoutEffect(() => {
@@ -1102,6 +1125,7 @@ function App() {
                             <span className="category-legend-amount">
                               {fmt(otherSpending)}
                             </span>
+                            <span>Combined total · not a filter</span>
                           </span>
                           <strong>
                             {Math.round((otherSpending / stats.spending) * 100)}
@@ -1331,12 +1355,15 @@ function App() {
                     Currency
                     <select
                       value={ledger.currency}
-                      onChange={(e) =>
-                        update(
-                          { ...ledger, currency: e.target.value },
-                          "Currency updated",
-                        )
-                      }
+                      onChange={async (e) => {
+                        const currency = e.target.value;
+                        if (await update({ ...ledger, currency })) {
+                          const text = `Currency updated to ${currency}. Amounts were not converted.`,
+                            id = ++currencyRequestNumber.current;
+                          setNotice({ text, error: false, kind: "currency" });
+                          setCurrencyAnnouncements((queue) => [...queue, { id, text }]);
+                        }
+                      }}
                     >
                       <option value="VND">VND — Vietnamese đồng</option>
                       <option value="USD">USD — US dollar</option>
@@ -1466,6 +1493,9 @@ function App() {
           <div className="sr-only" role="status" aria-atomic="true">
             {downloadSpeech}
           </div>
+          <div className="sr-only" role="status" aria-atomic="true">
+            {currencySpeech}
+          </div>
           {notice && !(modal && notice.error) && (
             <div
               key={notice.id}
@@ -1476,7 +1506,7 @@ function App() {
               role={
                 notice.error
                   ? "alert"
-                  : notice.kind === "download"
+                  : ["download", "currency"].includes(notice.kind)
                     ? undefined
                     : "status"
               }
@@ -1575,6 +1605,7 @@ function App() {
         </nav>
         {modal?.type === "transaction" && (
           <TransactionModal
+            key={modal.id}
             transaction={modal.transaction}
             selectedMonth={month}
             currency={ledger.currency}
@@ -1590,6 +1621,7 @@ function App() {
         )}
         {modal?.type === "budget" && (
           <BudgetModal
+            key={modal.id}
             budget={budget}
             categoryNames={expenseNames}
             previousBudget={
@@ -1625,6 +1657,7 @@ function App() {
         )}
         {modal?.type === "import" && (
           <ImportModal
+            key={modal.id}
             currency={ledger.currency}
             existing={ledger.transactions}
             categoryNames={categoryNames}
@@ -1671,6 +1704,7 @@ function App() {
         )}
         {["clear", "restore"].includes(modal?.type) && (
           <Modal
+            key={modal.id}
             title={
               modal.type === "clear"
                 ? "Start with a clean slate?"
@@ -2165,6 +2199,7 @@ function Donut({ spending, total, fmt }) {
       >
         <circle
           className="donut-bg"
+          aria-hidden="true"
           cx="100"
           cy="100"
           r="77"
@@ -2179,6 +2214,7 @@ function Donut({ spending, total, fmt }) {
             <circle
               key={name}
               className={`donut-segment c${i}`}
+              aria-hidden="true"
               cx="100"
               cy="100"
               r="77"
@@ -2227,7 +2263,7 @@ function dialogControls(dialog) {
       getComputedStyle(control).visibility === "visible",
   );
 }
-function Modal({ title, children, onClose, wide = false, dirty = false, onFocus }) {
+function Modal({ title, children, onClose, wide = false, dirty = false, onFocus, announcement }) {
   const ref = useRef();
   const context = React.useContext(DialogFocus);
   const focusTarget = context?.focus.current,
@@ -2271,6 +2307,7 @@ function Modal({ title, children, onClose, wide = false, dirty = false, onFocus 
     return () => {
       d.close();
       setTimeout(() => {
+        if (document.querySelector("dialog[open]")) return;
         const target = context?.focus.current || opener;
         if (target?.isConnected) target.focus();
         else
@@ -2345,6 +2382,7 @@ function Modal({ title, children, onClose, wide = false, dirty = false, onFocus 
       }}
       aria-labelledby="modal-title"
     >
+      <LiveMessage event={announcement} paused={discard} />
       <div className="modal-heading">
         <h2 id="modal-title">{title}</h2>
         <button
@@ -2729,20 +2767,18 @@ function BudgetModal({
           e.preventDefault();
           const invalid = {};
           for (const [key, value] of Object.entries(values)) {
-            if (String(value).trim() === "") continue;
-            const n = parseEntryAmount(value, currency);
-            if (n === null || !Number.isFinite(n) || n < 0 || n > 1e15)
-              invalid[key] = "Enter a limit from 0 to 1,000,000,000,000,000.";
-            else if (currency === "VND" && !Number.isInteger(n))
-              invalid[key] = "Use whole đồng amounts.";
-            else if (
-              currency !== "VND" &&
-              Math.abs(n * 100 - Math.round(n * 100)) > 0.00001
-            )
-              invalid[key] = "Use no more than two decimal places.";
+            const error = budgetLimitError(value, currency);
+            if (error) invalid[key] = error;
           }
           setErrors(invalid);
-          if (Object.keys(invalid).length) return;
+          if (Object.keys(invalid).length) {
+            const form = e.currentTarget,
+              first = Object.keys(invalid)[0];
+            requestAnimationFrame(() => {
+              if (form.isConnected) form.elements.namedItem(first)?.focus();
+            });
+            return;
+          }
           onSave(
             Object.fromEntries(
               Object.entries(values)
@@ -2779,11 +2815,12 @@ function BudgetModal({
               </span>
               <input
                 aria-label={`${c} monthly limit`}
+                name={c}
                 autoFocus={c === category}
                 type="text"
                 inputMode="decimal"
                 min="0"
-                max="1000000000000000"
+                max={budgetLimitMax(currency)}
                 step={currency === "VND" ? "1" : "0.01"}
                 placeholder="No limit"
                 value={
@@ -2794,27 +2831,26 @@ function BudgetModal({
                     : (values[c] ?? "")
                 }
                 aria-invalid={!!errors[c]}
+                aria-describedby={errors[c] ? `budget-error-${categoryNames.indexOf(c)}` : undefined}
                 onChange={(e) => setValues({ ...values, [c]: e.target.value })}
                 onBlur={() => {
                   const n = parseEntryAmount(values[c], currency);
+                  const error = budgetLimitError(values[c], currency);
+                  setErrors((current) => ({ ...current, [c]: error }));
                   if (
                     n !== null &&
-                    n >= 0 &&
-                    (currency !== "VND" || Number.isInteger(n))
+                    !error
                   )
                     setValues((current) => ({ ...current, [c]: n }));
                 }}
               />
               {String(values[c] ?? "").trim() &&
-                parseEntryAmount(values[c], currency) !== null &&
-                parseEntryAmount(values[c], currency) >= 0 &&
-                (currency !== "VND" ||
-                  Number.isInteger(parseEntryAmount(values[c], currency))) && (
+                !budgetLimitError(values[c], currency) && (
                   <span className="budget-amount-preview helper">
                     {money(parseEntryAmount(values[c], currency), currency)}
                   </span>
                 )}
-              {errors[c] && <span className="error-text">{errors[c]}</span>}
+              {errors[c] && <span id={`budget-error-${categoryNames.indexOf(c)}`} className="error-text">{errors[c]}</span>}
             </label>
           ))}
         </div>
