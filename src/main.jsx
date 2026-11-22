@@ -2074,11 +2074,8 @@ function Cashflow({ transactions, month, monthName, fmt }) {
   const max = Math.max(...weeks.flatMap((w) => [w.income, w.expense]), 1);
   return (
     <>
-      <div
-        className="cashflow-chart"
-        role="group"
-        aria-label={`Money in, money out: weekly income and expenses for ${monthName}`}
-      >
+      {/* The visible table below is the single accessible source of amounts. */}
+      <div className="cashflow-chart" aria-hidden="true">
         <div className="chart-axis" aria-hidden="true">
           {[1, 0.75, 0.5, 0.25, 0].map((x) => (
             <span key={x}>{fmt(max * x, true)}</span>
@@ -2096,14 +2093,12 @@ function Cashflow({ transactions, month, monthName, fmt }) {
                 <div className="bars">
                   {["income", "expense"].map((type) => (
                     <div
-                      role="img"
                       className={`chart-bar ${type}`}
                       key={type}
                       style={{
                         height: `${(w[type] / max) * 100}%`,
                         minHeight: w[type] ? 3 : 0,
                       }}
-                      aria-label={`Week ${i + 1} ${type}: ${fmt(w[type])}`}
                     >
                       <span className="bar-tooltip">
                         Week {i + 1} {type}
@@ -2433,7 +2428,12 @@ function TransactionModal({
   async function submit(e) {
     e.preventDefault();
     const errors = {};
-    if (form.type === "expense" && hasLeadingPlus(form.amount))
+    if (
+      form.type === "expense" &&
+      hasLeadingPlus(form.amount) &&
+      signedAmount > 0 &&
+      (currency !== "VND" || Number.isInteger(signedAmount))
+    )
       errors.amount =
         "A plus sign means income. Switch to Income, or remove the plus sign for an expense.";
     else if (form.type === "income" && signedAmount < 0)

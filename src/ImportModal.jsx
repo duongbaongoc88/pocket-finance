@@ -262,8 +262,11 @@ export default function CSVImportModal({
               target: "review",
             };
             loadSettings.current = null;
+            // Header overrides belong to the chosen statement, not its
+            // replacement. Reset only after Open; Cancel keeps the review.
+            setHeaderRow("");
             setDateOrder("");
-            load(selected);
+            load(selected, encoding, "");
           }}
         />
       </label>
