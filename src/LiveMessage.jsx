@@ -1,27 +1,35 @@
-import React, { useLayoutEffect, useState } from "react";
+import React, { useId, useLayoutEffect, useState } from "react";
 
-// Keep the live region mounted, but give each event new content identity even
-// when its wording repeats. Commit it with the review rather than on a timer
-// behind the native selects' accessibility events. Discard never replays it.
+// Keep both regions mounted before adding text. Replacing populated alert
+// objects can be ignored as redundant child additions; a short clear/update
+// cycle exposes identical successive notices as real text changes instead.
+// Neither channel moves focus; dismissing Discard never replays its old notice.
 export default function LiveMessage({ event, paused = false }) {
+  const id = useId();
   const [muted, setMuted] = useState(null);
+  const [message, setMessage] = useState(null);
   useLayoutEffect(() => {
-    if (paused) setMuted(event?.id);
-  }, [event, paused]);
+    setMessage(null);
+    if (paused) {
+      setMuted(event?.id);
+      return;
+    }
+    if (!event || event.id === muted) return;
+    const update = setTimeout(() => setMessage(event), 150);
+    return () => clearTimeout(update);
+  }, [event, paused, muted]);
+  const text =
+    !paused && event && message && event.id === message.id && event.id !== muted
+      ? message.text
+      : "\u00a0";
   return (
     <>
-      {[false, true].map((polite) => (
-        <span
-          key={String(polite)}
-          className="sr-only"
-          aria-live={polite ? "polite" : "assertive"}
-          aria-atomic="true"
-        >
-          {!paused && event && !!event.polite === polite && event.id !== muted && (
-            <span key={event.id}>{event.text}</span>
-          )}
-        </span>
-      ))}
+      <span id={`${id}-alert`} className="sr-only" role="alert" aria-live="assertive" aria-atomic="true">
+        {event?.polite ? "\u00a0" : text}
+      </span>
+      <span id={`${id}-status`} className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {event?.polite ? text : "\u00a0"}
+      </span>
     </>
   );
 }

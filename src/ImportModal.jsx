@@ -39,6 +39,7 @@ export default function CSVImportModal({
     loadSettings = useRef(null),
     headerInput = useRef(null),
     changeButton = useRef(null),
+    reviewHeading = useRef(null),
     fileInput = useRef(null),
     fileFocus = useRef(null),
     reconfirmationId = useRef(0),
@@ -54,13 +55,15 @@ export default function CSVImportModal({
   useLayoutEffect(() => {
     // Loading hides the file input. Keep focus inside the review unless the
     // user already moved to another control during an async read.
+    // A successful choice starts the new review at its heading, rather than
+    // returning to the same Change control that launched the native picker.
     const request = fileFocus.current;
     if (request?.target === (source ? "review" : "picker")) {
       if (
         document.activeElement === document.body ||
         document.activeElement === request.origin
       )
-        (source ? changeButton : fileInput).current?.focus();
+        (source ? reviewHeading : fileInput).current?.focus();
       fileFocus.current = null;
     }
     // A failed reparse can remove the next control after Header row.
@@ -77,7 +80,7 @@ export default function CSVImportModal({
     if (
       !dialog ||
       !footer ||
-      !focused?.matches("input,select,textarea,button") ||
+      !focused?.matches("input,select,textarea,button,.import-review-heading") ||
       !dialog.contains(focused) ||
       footer.contains(focused)
     )
@@ -177,7 +180,9 @@ export default function CSVImportModal({
     if (reminder || changed)
       setAnnouncement({
         id: ++previous.id,
-        text: `${reminder ? `${currencyHint} ` : ""}${summary}`,
+        // A reset needs one short instruction, not another narration of every
+        // preview total. The complete review stays visible and navigable.
+        text: reminder ? currencyHint : summary,
         polite: !reminder,
       });
     else if (!reconfirmation) setAnnouncement(null);
@@ -363,6 +368,14 @@ export default function CSVImportModal({
               Change
             </button>
           </div>
+          <h3
+            ref={reviewHeading}
+            className="import-review-heading"
+            tabIndex={-1}
+            aria-describedby={confirmed ? undefined : "import-confirmation-state"}
+          >
+            Review your columns
+          </h3>
           {!fieldsReady && (
             <div className="alert error">
               Missing required columns: map date, description, and amount (or
@@ -391,6 +404,7 @@ export default function CSVImportModal({
               <label className="field" key={key}>
                 {label}
                 <select
+                  aria-describedby={confirmed ? undefined : "import-confirmation-state"}
                   value={mapping[key] || ""}
                   onChange={(e) => {
                     setMapping({ ...mapping, [key]: e.target.value });
@@ -418,7 +432,11 @@ export default function CSVImportModal({
           <div className="form-grid">
             <label className="field">
               Bank format preset
-              <select defaultValue="" onChange={(e) => preset(e.target.value)}>
+              <select
+                aria-describedby={confirmed ? undefined : "import-confirmation-state"}
+                defaultValue=""
+                onChange={(e) => preset(e.target.value)}
+              >
                 <option value="">Choose manually</option>
                 <option value="vn">Vietnamese bank · day-first</option>
                 <option value="us">US bank · month-first</option>
@@ -427,6 +445,7 @@ export default function CSVImportModal({
             <label className="field">
               Date order
               <select
+                aria-describedby={confirmed ? undefined : "import-confirmation-state"}
                 value={dateOrder}
                 onChange={(e) => {
                   setDateOrder(e.target.value);
@@ -474,6 +493,7 @@ export default function CSVImportModal({
               <input
                 type="checkbox"
                 checked={confirmed}
+                aria-describedby={confirmed ? undefined : "import-confirmation-state"}
                 disabled={!!mismatched.length}
                 onChange={(e) => {
                   if (e.target.checked) {

@@ -1431,6 +1431,11 @@ textarea {
   background: var(--red-light);
   color: var(--red);
 }
+#budget-save-error:focus,
+.import-review-heading:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
 .error-text {
   font-size: 12px;
   color: var(--red);

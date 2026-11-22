@@ -141,7 +141,8 @@ function App() {
     [downloadAnnouncements, setDownloadAnnouncements] = useState([]),
     [downloadSpeech, setDownloadSpeech] = useState("\u00a0"),
     [currencyAnnouncements, setCurrencyAnnouncements] = useState([]),
-    [currencySpeech, setCurrencySpeech] = useState(""),
+    [currencySpeech, setCurrencySpeech] = useState(null),
+    [currencySelection, setCurrencySelection] = useState(null),
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all"),
     [categoryFilter, setCategoryFilter] = useState("all"),
@@ -165,7 +166,11 @@ function App() {
   const latestUndoId = activeUndo[0]?.id;
   const downloadAnnouncement = downloadAnnouncements[0];
   const currencyAnnouncement = currencyAnnouncements[0];
+  const newestCurrencyAnnouncement = currencyAnnouncements.at(-1);
   const currencyRequestNumber = useRef(0);
+  const pendingCurrency = currencySelection?.mode === store.mode
+    ? currencySelection.currency
+    : null;
   const downloadRequestNumber = useRef(0);
   const observedRaw = useRef(undefined);
   const notificationStack = useRef(null);
@@ -223,16 +228,42 @@ function App() {
     return () => clearTimeout(t);
   }, [notice]);
   useEffect(() => {
-    setCurrencySpeech("");
-    if (!currencyAnnouncement) return;
-    // Keep each update present long enough to be consumed, instead of replacing
-    // a live text node twice in one assistive-technology event batch. The visual
-    // notice still reflects the latest selection immediately.
-    const speak = setTimeout(() => setCurrencySpeech(currencyAnnouncement.text), 250);
+    if (!currencyAnnouncement) {
+      setCurrencySpeech(null);
+      return;
+    }
+    if (currencySpeech?.id === currencyAnnouncement.id) return;
+    setCurrencySpeech(null);
+    // Native popup opening/closing can cancel a live event already submitted
+    // to the reader. Settle a quick selection sequence before submitting its
+    // retained current notice; never postpone that notice more than two seconds.
+    const due = Math.min(
+      newestCurrencyAnnouncement.requestedAt + 1000,
+      currencyAnnouncement.requestedAt + 2000,
+    );
+    const speak = setTimeout(
+      () => {
+        const combined = newestCurrencyAnnouncement.id !== currencyAnnouncement.id;
+        setCurrencySpeech({
+          ...currencyAnnouncement,
+          text: combined
+            ? `Currency updated to ${currencyAnnouncement.currency}, then ${newestCurrencyAnnouncement.currency}.`
+            : currencyAnnouncement.text,
+          consumed: combined
+            ? [currencyAnnouncement.id, newestCurrencyAnnouncement.id]
+            : [currencyAnnouncement.id],
+        });
+      },
+      Math.max(250, due - Date.now()),
+    );
+    return () => clearTimeout(speak);
+  }, [currencyAnnouncement, newestCurrencyAnnouncement, currencySpeech?.id]);
+  useEffect(() => {
+    if (!currencySpeech) return;
     const advance = setTimeout(() => setCurrencyAnnouncements((queue) =>
-      queue.filter((item) => item.id !== currencyAnnouncement.id)), 2250);
-    return () => { clearTimeout(speak); clearTimeout(advance); };
-  }, [currencyAnnouncement]);
+      queue.filter((item) => !currencySpeech.consumed.includes(item.id))), 2250);
+    return () => clearTimeout(advance);
+  }, [currencySpeech]);
   // Undo belongs to this page session, not a countdown. Checking another tab
   // or app must not silently discard the chance to restore a transaction.
   useLayoutEffect(() => {
@@ -242,10 +273,10 @@ function App() {
     setUndoExpanded(false);
   }, [store.mode, page, month]);
   useEffect(() => {
-    // Present every request in both channels. Its visible request number makes
-    // identical messages distinguishable without relying on an animation.
-    setDownloadSpeech("\u00a0");
-    if (!downloadAnnouncement) return;
+    if (!downloadAnnouncement) {
+      setDownloadSpeech("\u00a0");
+      return;
+    }
     const focused = document.activeElement;
     if (focused?.closest(".toast[data-download-request]")) {
       undoFocusRestore.current = { origin: focused };
@@ -255,12 +286,9 @@ function App() {
         ? current
         : { ...downloadAnnouncement, error: false, kind: "download" },
     );
-    // Keep the existing speech text node and allow a blank gap so assistive
-    // technology can distinguish consecutive requests with the same wording.
-    const timer = setTimeout(
-      () => setDownloadSpeech(downloadAnnouncement.text),
-      250,
-    );
+    // Distinct numbered requests do not need a blank-text timer. Keep the
+    // spoken acknowledgment short; the visual notice retains the save caveat.
+    setDownloadSpeech(`${downloadAnnouncement.label} download requested. Request ${downloadAnnouncement.requestNumber}.`);
     const advance = setTimeout(
       () =>
         setDownloadAnnouncements((queue) =>
@@ -269,7 +297,6 @@ function App() {
       1500,
     );
     return () => {
-      clearTimeout(timer);
       clearTimeout(advance);
     };
   }, [downloadAnnouncement]);
@@ -729,6 +756,7 @@ function App() {
     const announcement = {
       id: crypto.randomUUID(),
       requestNumber: ++downloadRequestNumber.current,
+      label,
       text,
     };
     setDownloadAnnouncements((queue) => [...queue, announcement]);
@@ -1354,14 +1382,39 @@ function App() {
                   <label className="field">
                     Currency
                     <select
-                      value={ledger.currency}
+                      value={pendingCurrency ?? ledger.currency}
+                      aria-busy={pendingCurrency !== null}
                       onChange={async (e) => {
-                        const currency = e.target.value;
-                        if (await update({ ...ledger, currency })) {
-                          const text = `Currency updated to ${currency}. Amounts were not converted.`,
-                            id = ++currencyRequestNumber.current;
+                        const currency = e.target.value,
+                          mode = store.mode,
+                          id = ++currencyRequestNumber.current;
+                        // A controlled select must update synchronously. Waiting
+                        // for the storage lock reverts its native value first,
+                        // producing spurious old-currency accessibility events.
+                        setCurrencySelection({ currency, mode, id });
+                        try {
+                          const saved = await mutateLatestLedger(mode, (latest) => ({
+                            ...latest,
+                            currency,
+                          }));
+                          if (!saved) return;
+                          const text = `Currency updated to ${currency}. Amounts were not converted.`;
                           setNotice({ text, error: false, kind: "currency" });
-                          setCurrencyAnnouncements((queue) => [...queue, { id, text }]);
+                          // Preserve the in-flight update, but replace obsolete
+                          // pending changes rather than narrating a burst's history.
+                          const announcement = {
+                            id,
+                            currency,
+                            requestedAt: Date.now(),
+                            text: `Currency updated to ${currency}. No conversion.`,
+                          };
+                          setCurrencyAnnouncements((queue) =>
+                            queue.length ? [queue[0], announcement] : [announcement],
+                          );
+                        } finally {
+                          setCurrencySelection((selection) =>
+                            selection?.id === id ? null : selection,
+                          );
                         }
                       }}
                     >
@@ -1372,6 +1425,7 @@ function App() {
                     </select>
                   </label>
                   <p className="helper">
+                    {pendingCurrency !== null && "Saving currency… "}
                     A single currency per ledger. Changing this changes the
                     label, not the amounts; there is no currency conversion.
                   </p>
@@ -1494,7 +1548,7 @@ function App() {
             {downloadSpeech}
           </div>
           <div className="sr-only" role="status" aria-atomic="true">
-            {currencySpeech}
+            {currencySpeech?.text ?? ""}
           </div>
           {notice && !(modal && notice.error) && (
             <div
@@ -2749,7 +2803,9 @@ function BudgetModal({
 }) {
   const [values, setValues] = useState(budget);
   const initial = useRef(budget),
-    [errors, setErrors] = useState({});
+    saveError = useRef(null),
+    [errors, setErrors] = useState({}),
+    [saveFailed, setSaveFailed] = useState(false);
   const dirty = JSON.stringify(values) !== JSON.stringify(initial.current);
   const requestClose = () =>
     dirty
@@ -2770,12 +2826,20 @@ function BudgetModal({
             const error = budgetLimitError(value, currency);
             if (error) invalid[key] = error;
           }
-          setErrors(invalid);
+          const form = e.currentTarget;
           if (Object.keys(invalid).length) {
-            const form = e.currentTarget,
-              first = Object.keys(invalid)[0];
+            // Leave the field before attaching its error description, so a
+            // reader does not announce it there and again at the summary.
+            form.querySelector('button[type="submit"]')?.focus({ preventScroll: true });
+          }
+          setErrors(invalid);
+          setSaveFailed(Object.keys(invalid).length > 0);
+          if (Object.keys(invalid).length) {
             requestAnimationFrame(() => {
-              if (form.isConnected) form.elements.namedItem(first)?.focus();
+              // Explain the failed save before asking a reader to narrate a
+              // potentially very long, invalid raw number. Field links below
+              // let the user choose when to return to that unchanged input.
+              if (form.isConnected) saveError.current?.focus();
             });
             return;
           }
@@ -2789,6 +2853,31 @@ function BudgetModal({
           );
         }}
       >
+        {saveFailed && Object.values(errors).some(Boolean) && (
+          <div className="alert error">
+            <h3
+              id="budget-save-error"
+              ref={saveError}
+              tabIndex={-1}
+              aria-describedby={`budget-error-${categoryNames.indexOf(Object.keys(errors).find((c) => errors[c]))}`}
+            >
+              Budget not saved. Fix the highlighted limits.
+            </h3>
+            <ul>
+              {Object.keys(errors).filter((c) => errors[c]).map((c) => (
+                <li key={c}>
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={(e) => e.currentTarget.form.elements.namedItem(c)?.focus()}
+                  >
+                    {c} monthly limit
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div className="budget-form">
           {!category && (
             <div className="copy-budget">
@@ -2833,10 +2922,15 @@ function BudgetModal({
                 aria-invalid={!!errors[c]}
                 aria-describedby={errors[c] ? `budget-error-${categoryNames.indexOf(c)}` : undefined}
                 onChange={(e) => setValues({ ...values, [c]: e.target.value })}
-                onBlur={() => {
+                onBlur={(e) => {
                   const n = parseEntryAmount(values[c], currency);
                   const error = budgetLimitError(values[c], currency);
-                  setErrors((current) => ({ ...current, [c]: error }));
+                  const toSubmit = e.relatedTarget?.type === "submit" &&
+                    e.relatedTarget.form === e.currentTarget.form;
+                  // Submit owns invalid-field feedback. Normal blur still
+                  // validates, and safe amounts always retain normalization.
+                  if (!error || !toSubmit)
+                    setErrors((current) => ({ ...current, [c]: error }));
                   if (
                     n !== null &&
                     !error
@@ -2858,7 +2952,7 @@ function BudgetModal({
           <button type="button" className="secondary" onClick={requestClose}>
             Cancel
           </button>
-          <button className="primary">Save budgets</button>
+          <button type="submit" className="primary">Save budgets</button>
         </div>
       </form>
     </Modal>
