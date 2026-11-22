@@ -61,6 +61,8 @@ import {
   validDate,
   categoriesForType,
   parseEntryAmount,
+  usesDotThousands,
+  amountFormatError,
   withImportSource,
 } from "./finance.mjs";
 import {
@@ -766,7 +768,9 @@ function App() {
             </span>
           </a>
           <div className="workspace">
-            <div className="avatar">N</div>
+            <div className="avatar" aria-hidden="true">
+              N
+            </div>
             <div>
               <strong>My personal space</strong>
               <span>One step closer to clarity</span>
@@ -1028,7 +1032,12 @@ function App() {
                         </span>
                       </div>
                     </div>
-                    <Cashflow transactions={sorted} month={month} fmt={fmt} />
+                    <Cashflow
+                      transactions={sorted}
+                      month={month}
+                      monthName={monthName}
+                      fmt={fmt}
+                    />
                     <div className="chart-bottom">
                       <span>
                         <span className="tiny-icon">
@@ -2041,7 +2050,7 @@ function BudgetMeter({ category, limit, spent, fmt }) {
     </div>
   );
 }
-function Cashflow({ transactions, month, fmt }) {
+function Cashflow({ transactions, month, monthName, fmt }) {
   if (!transactions.length)
     return (
       <div className="empty-state chart-empty">
@@ -2065,15 +2074,16 @@ function Cashflow({ transactions, month, fmt }) {
   return (
     <div
       className="cashflow-chart"
-      aria-label="Weekly income and expense comparison"
+      role="group"
+      aria-label={`Money in, money out: weekly income and expenses for ${monthName}`}
     >
-      <div className="chart-axis">
+      <div className="chart-axis" aria-hidden="true">
         {[1, 0.75, 0.5, 0.25, 0].map((x) => (
           <span key={x}>{fmt(max * x, true)}</span>
         ))}
       </div>
       <div className="chart-plot">
-        <div className="grid-lines">
+        <div className="grid-lines" aria-hidden="true">
           {[0, 1, 2, 3, 4].map((x) => (
             <i key={x} />
           ))}
@@ -2268,6 +2278,9 @@ function Modal({ title, children, onClose, wide = false, dirty = false }) {
         }
       }}
       onCancel={(e) => {
+        // File inputs also emit a bubbling cancel event when their picker is
+        // canceled (or the same file is reselected). Only close this dialog.
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         requestClose();
       }}
@@ -2387,6 +2400,12 @@ function TransactionModal({
     if (form.type === "income" && signedAmount < 0)
       errors.amount =
         "Negative amounts are expenses. Switch to Expense, or enter a positive income amount.";
+    else if (
+      currency !== "VND" &&
+      signedAmount === null &&
+      usesDotThousands(form.amount)
+    )
+      errors.amount = amountFormatError(currency);
     else if (!Number.isFinite(amount) || amount <= 0 || amount > 1e15)
       errors.amount =
         "Enter an amount greater than zero, up to 1,000,000,000,000,000.";

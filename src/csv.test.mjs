@@ -11,6 +11,7 @@ import {
   toCSV,
   withImportSource,
   parseEntryAmount,
+  usesDotThousands,
 } from "./finance.mjs";
 import { importCurrencies, dateWarnings, dateOrderError } from "./csv.mjs";
 test("VND currency decorations and accounting signs preserve grouped expense amounts and duplicate identity", () => {
@@ -18,6 +19,7 @@ test("VND currency decorations and accounting signs preserve grouped expense amo
     "-60.000 ₫", "(60.000)", "60.000-", "-60.000", "-60,000 ₫",
     "(60000)", "(60,000)", "(60.000 ₫)", "₫(60.000)",
     "(60.000) VND", "60.000 VND-", "-VND 60.000", "-60.000\u00a0₫",
+    "(−60.000)", "(-60.000)", "(−60.000 ₫)", "(−₫60,000)",
   ];
   let existing;
   for (const value of formats) {
@@ -48,7 +50,7 @@ test("copied Unicode minus signs preserve amounts and CSV duplicate identity", (
   const original = readCSV("Date,Description,Amount,Reference\n2026-11-16,Coffee,-60000,UNICODE-01");
   const existing = mapRows(original.rows, guessMapping(original.headers), { currency: "VND" }).valid;
   for (const sign of signs) {
-    for (const amount of [`${sign}60.000`, `${sign}60.000 ₫`, `${sign}₫60,000`, `60.000${sign}`]) {
+    for (const amount of [`${sign}60.000`, `${sign}60.000 ₫`, `${sign}₫60,000`, `60.000${sign}`, `(${sign}60.000)`]) {
       assert.equal(parseEntryAmount(amount, "VND"), -60000, amount);
       const source = readCSV(`Date,Description,Amount,Reference\n2026-11-16,Coffee,"${amount}",UNICODE-01`);
       const result = mapRows(source.rows, guessMapping(source.headers), { currency: "VND" });
@@ -59,26 +61,52 @@ test("copied Unicode minus signs preserve amounts and CSV duplicate identity", (
     }
     for (const currency of ["USD", "EUR", "GBP"]) {
       assert.equal(parseEntryAmount(`${sign}60,000.25`, currency), -60000.25);
+      assert.equal(parseEntryAmount(`(${sign}60,000.25)`, currency), -60000.25);
       assert.equal(parseEntryAmount(`${sign}60.000`, currency), null);
+      assert.equal(parseEntryAmount(`(${sign}60.000)`, currency), null);
     }
-    for (const value of [`${sign}${sign}60000`, `-${sign}60000`, `${sign}60000${sign}`, `60${sign}000`, `(${sign}60000)`]) {
+    // Manual validation must diagnose copied minus variants just like ASCII,
+    // without mistaking a supported decimal or comma-grouped amount for VND.
+    assert.equal(usesDotThousands(`${sign}60.000`), true);
+    assert.equal(usesDotThousands(`(${sign}60.000)`), true);
+    assert.equal(usesDotThousands(`${sign}60.00`), false);
+    assert.equal(usesDotThousands(`${sign}60,000.25`), false);
+    for (const value of [`${sign}${sign}60000`, `-${sign}60000`, `${sign}60000${sign}`, `60${sign}000`, `(-${sign}60000)`]) {
       for (const currency of ["VND", "USD", "EUR", "GBP"]) {
         assert.equal(parseEntryAmount(value, currency), null, `${currency}: ${value}`);
       }
     }
   }
 });
-test("accounting parentheses require a balanced pair around an unsigned amount", () => {
+test("accounting parentheses keep an optional leading minus negative, never double-negate", () => {
   for (const currency of ["VND", "USD", "EUR", "GBP"]) {
     assert.equal(parseEntryAmount("(60,000)", currency), -60000);
-    for (const value of ["(-60000)", "(60000", "60000)", "((60000))", "(60000)-"]) {
+    assert.equal(parseEntryAmount("(-60,000)", currency), -60000);
+    assert.equal(parseEntryAmount("(−60,000)", currency), -60000);
+    for (const value of ["(--60000)", "(60000", "60000)", "((60000))", "(60000)-"]) {
       assert.equal(parseEntryAmount(value, currency), null, `${currency}: ${value}`);
     }
   }
 });
+test("automatic and explicit header rows retain their effective and detected positions", () => {
+  const text = "Bank export\nAccount,XXXX\nCurrency,VND\n\nDate,Description,Amount\n2026-11-16,Coffee,-60000";
+  const automatic = readCSV(text);
+  assert.equal(automatic.headerRow, 5);
+  assert.equal(automatic.detectedHeaderRow, 5);
+  assert.deepEqual(readCSV(text, { headerRow: 5 }), automatic);
+  const usd = "Date,Description,Amount,Currency\n2026-11-16,Coffee,-60,USD";
+  assert.deepEqual(readCSV(usd, { headerRow: 1 }), readCSV(usd));
+  // Choosing another real header preserves automatic detection metadata, but
+  // changes the parsed data that the importer must require reconfirming.
+  const sections = `${usd}\nDate,Description,Amount,Currency\n2026-11-17,Tea,-60000,VND`;
+  const changed = readCSV(sections, { headerRow: 3 });
+  assert.equal(changed.headerRow, 3);
+  assert.equal(changed.detectedHeaderRow, 1);
+  assert.deepEqual(changed.rows.map((row) => row.Currency), ["VND"]);
+});
 test("VND grouping rejects malformed signs and separators without changing other currencies", () => {
   for (const value of [
-    "(60.000", "60.000)", "(-60.000)", "(60.000)-", "-60.000-",
+    "(60.000", "60.000)", "(--60.000)", "(60.000)-", "-60.000-",
     "60.00.0", "6.00.000", "60,00", "60.000,00", "abc60.000", "6e4",
     "60..000", "[60000]", "60.000.",
   ]) assert.equal(parseEntryAmount(value, "VND"), null, value);

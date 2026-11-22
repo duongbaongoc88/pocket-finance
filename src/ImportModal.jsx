@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useLayoutEffect } from "react";
 import { Upload, FileSpreadsheet, Check } from "lucide-react";
 import {
   decodeCSV,
@@ -21,6 +21,7 @@ export default function CSVImportModal({
   const [source, setSource] = useState(null),
     [mapping, setMapping] = useState({}),
     [error, setError] = useState(""),
+    [loading, setLoading] = useState(false),
     [encoding, setEncoding] = useState("auto"),
     [headerRow, setHeaderRow] = useState(""),
     [dateOrder, setDateOrder] = useState(""),
@@ -33,7 +34,30 @@ export default function CSVImportModal({
     [previewPage, setPreviewPage] = useState(0);
   const file = useRef(null),
     loadVersion = useRef(0),
-    loadSettings = useRef(null);
+    loadSettings = useRef(null),
+    headerInput = useRef(null),
+    changeButton = useRef(null),
+    fileInput = useRef(null),
+    fileFocus = useRef(null);
+  useLayoutEffect(() => {
+    // The native picker returns focus to a file input that the loaded review
+    // replaces; Change does the reverse. Follow either replacement before paint,
+    // unless the user already moved to another control during an async read.
+    const request = fileFocus.current;
+    if (request?.target === (source ? "review" : "picker")) {
+      if (
+        document.activeElement === document.body ||
+        document.activeElement === request.origin
+      )
+        (source ? changeButton : fileInput).current?.focus();
+      fileFocus.current = null;
+    }
+    // A failed reparse can remove the next control after Header row.
+    if (error) {
+      fileFocus.current = null;
+      if (document.activeElement === document.body) headerInput.current?.focus();
+    }
+  }, [source, error]);
   const fieldsReady =
     mapping.date &&
     mapping.description &&
@@ -84,6 +108,7 @@ export default function CSVImportModal({
       !categoryNames.includes(categoryMapping[name]),
   );
   const canImport =
+    !loading &&
     incoming.length &&
     confirmed &&
     !mismatched.length &&
@@ -104,28 +129,32 @@ export default function CSVImportModal({
     if (!selected) return;
     const nextHeader = newHeader ? Number(newHeader) : undefined;
     const previous = loadSettings.current;
-    // Blurring Header row is not a file change. Keep the existing controls and
-    // review choices mounted when these parsing options have not changed.
+    // Automatic and explicit selection of the same effective row share the
+    // same parsed statement. Neither should discard review choices or focus.
     if (
       previous?.file === selected &&
       previous.encoding === newEncoding &&
-      previous.headerRow === nextHeader
-    )
+      (previous.headerRow === nextHeader ||
+        (previous.parsed &&
+          (nextHeader ?? previous.parsed.detectedHeaderRow) ===
+            previous.parsed.headerRow))
+    ) {
+      previous.headerRow = nextHeader;
       return;
-    loadSettings.current = {
+    }
+    const settings = {
       file: selected,
       encoding: newEncoding,
       headerRow: nextHeader,
     };
+    loadSettings.current = settings;
     file.current = selected;
     const version = ++loadVersion.current;
     setError("");
-    setSource(null);
+    // Keep Change and the preview mounted as keyboard focus moves on blur.
+    // Import is blocked until the replacement statement has finished reading.
+    setLoading(true);
     setConfirmed(false);
-    setSkipInvalid(false);
-    setIncluded([]);
-    setCategoryMapping({});
-    setPreviewPage(0);
     try {
       if (selected.size > 5 * 1024 * 1024)
         throw Error("Choose a CSV smaller than 5 MB.");
@@ -135,10 +164,21 @@ export default function CSVImportModal({
           nextHeader === undefined ? {} : { headerRow: nextHeader },
         );
       if (version !== loadVersion.current) return;
+      settings.parsed = parsed;
       setSource({ ...parsed, name: selected.name, encoding: decoded.encoding });
       setMapping(guessMapping(parsed.headers));
+      setConfirmed(false);
+      setSkipInvalid(false);
+      setIncluded([]);
+      setCategoryMapping({});
+      setPreviewPage(0);
     } catch (e) {
-      if (version === loadVersion.current) setError(e.message);
+      if (version === loadVersion.current) {
+        setSource(null);
+        setError(e.message);
+      }
+    } finally {
+      if (version === loadVersion.current) setLoading(false);
     }
   }
   function preset(value) {
@@ -153,7 +193,7 @@ export default function CSVImportModal({
       title="Bring your transactions along"
       onClose={onClose}
       wide
-      dirty={!!source}
+      dirty={!!source || loading}
     >
       <p className="modal-description">
         Import into your {currency} ledger. No currency conversion is performed.
@@ -179,6 +219,7 @@ export default function CSVImportModal({
         <label className="field">
           Header row
           <input
+            ref={headerInput}
             type="number"
             min="1"
             max="1000"
@@ -189,17 +230,24 @@ export default function CSVImportModal({
           />
         </label>
       </div>
+      {loading && (
+        <p className="helper" role="status">Reading CSV…</p>
+      )}
       {!source ? (
         <label className="upload-zone">
           <Upload size={28} />
           <strong>Choose a CSV file</strong>
           <p>Up to 5 MB · 10,000 rows</p>
           <input
+            ref={fileInput}
             type="file"
             accept=".csv,text/csv"
             onChange={(e) => {
+              const selected = e.target.files[0];
+              if (!selected) return;
+              fileFocus.current = { origin: e.currentTarget, target: "review" };
               setDateOrder("");
-              load(e.target.files[0]);
+              load(selected);
             }}
           />
         </label>
@@ -215,10 +263,13 @@ export default function CSVImportModal({
               </span>
             </div>
             <button
+              ref={changeButton}
               className="text-button"
-              onClick={() => {
+              onClick={(e) => {
                 ++loadVersion.current;
                 loadSettings.current = null;
+                fileFocus.current = { origin: e.currentTarget, target: "picker" };
+                setLoading(false);
                 setSource(null);
                 file.current = null;
                 setConfirmed(false);

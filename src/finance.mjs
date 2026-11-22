@@ -102,8 +102,10 @@ function amountText(value) {
 export function parseAmount(value) {
   let s = amountText(value);
   if (!s) return null;
-  const negative = /^\([\d.,]+\)$/.test(s);
-  if (negative) s = s.slice(1, -1);
+  const negative = /^\(-?[\d.,]+\)$/.test(s);
+  // Accounting parentheses and a leading minus both mean money out, not two
+  // algebraic negations. Allow one of each, but never repeated minus signs.
+  if (negative) s = s.slice(1, -1).replace(/^-/, "");
   if (!/^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(s)) return null;
   const number = Number(s.replaceAll(",", "")) * (negative ? -1 : 1);
   return Number.isFinite(number) && Math.abs(number) <= 1e15 ? number : null;
@@ -111,16 +113,21 @@ export function parseAmount(value) {
 export function parseEntryAmount(value, currency) {
   if (currency !== "VND") return parseAmount(value);
   // Remove the same currency decorations as the general parser before testing
-  // grouping. Require one unambiguous sign, including bank accounting formats.
+  // grouping. Accounting parentheses may contain one already-negative amount.
   let text = amountText(value);
-  if (/^\([\d.,]+\)$/.test(text)) text = `-${text.slice(1, -1)}`;
+  if (/^\(-?[\d.,]+\)$/.test(text))
+    text = `-${text.slice(1, -1).replace(/^-/, "")}`;
   else if (/^[\d.,]+-$/.test(text)) text = `-${text.slice(0, -1)}`;
   if (!/^-?[\d.,]+$/.test(text)) return null;
-  if (/^-?\d{1,3}(?:\.\d{3})+$/.test(text))
+  if (usesDotThousands(text))
     text = text.replaceAll(".", "");
   return parseAmount(text);
 }
-function amountFormatError(currency) {
+export function usesDotThousands(value) {
+  const text = amountText(value).replace(/^\((-?[\d.,]+)\)$/, "$1");
+  return /^-?\d{1,3}(?:\.\d{3})+$/.test(text);
+}
+export function amountFormatError(currency) {
   return currency === "VND"
     ? "Invalid number format. Use whole đồng with comma or dot thousands (for example 60,000 or 60.000)."
     : `Invalid number format${currency ? ` for ${currency}` : ""}. Use comma thousands and a dot for decimals (for example 60,000 or 60.00), not dot-separated thousands.`;
@@ -128,17 +135,14 @@ function amountFormatError(currency) {
 export function readCSV(text, { headerRow } = {}) {
   text = text.replace(/^\uFEFF/, "");
   const lines = text.split(/\r?\n/);
-  let start =
-    headerRow === undefined
-      ? lines.findIndex((line) => {
-          const fields =
-            Papa.parse(line, { skipEmptyLines: true }).data[0] || [];
-          const mapping = guessMapping(fields);
-          return Boolean(
-            mapping.date && (mapping.amount || mapping.debit || mapping.credit),
-          );
-        })
-      : headerRow - 1;
+  const detected = lines.findIndex((line) => {
+    const fields = Papa.parse(line, { skipEmptyLines: true }).data[0] || [];
+    const mapping = guessMapping(fields);
+    return Boolean(
+      mapping.date && (mapping.amount || mapping.debit || mapping.credit),
+    );
+  });
+  let start = headerRow === undefined ? detected : headerRow - 1;
   if (start < 0) start = 0;
   if (start >= lines.length)
     throw new Error("The header row is beyond the end of this file.");
@@ -168,6 +172,7 @@ export function readCSV(text, { headerRow } = {}) {
     headers: result.meta.fields,
     rows: result.data,
     headerRow: start + 1,
+    detectedHeaderRow: Math.max(0, detected) + 1,
     currencies,
   };
 }
