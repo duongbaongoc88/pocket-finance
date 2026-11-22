@@ -92,21 +92,25 @@ export function validDate(value, dayFirst = true) {
   return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 function amountText(value) {
-  return String(value ?? "")
-    .trim()
-    // Copied bank/app amounts may use a typographic minus or dash.
-    .replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, "-")
-    .replace(/[₫$€£\s]/g, "")
-    .replace(/VND|USD|EUR|GBP/gi, "");
+  return (
+    String(value ?? "")
+      .trim()
+      // Copied bank/app amounts may use a typographic minus or dash.
+      .replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, "-")
+      .replace(/[₫$€£\s]/g, "")
+      .replace(/VND|USD|EUR|GBP/gi, "")
+  );
 }
 export function parseAmount(value) {
   let s = amountText(value);
   if (!s) return null;
+  // Banks may print a single trailing minus instead of a leading one.
+  if (/^[\d.,]+-$/.test(s)) s = `-${s.slice(0, -1)}`;
   const negative = /^\(-?[\d.,]+\)$/.test(s);
   // Accounting parentheses and a leading minus both mean money out, not two
   // algebraic negations. Allow one of each, but never repeated minus signs.
   if (negative) s = s.slice(1, -1).replace(/^-/, "");
-  if (!/^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(s)) return null;
+  if (!/^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(s)) return null;
   const number = Number(s.replaceAll(",", "")) * (negative ? -1 : 1);
   return Number.isFinite(number) && Math.abs(number) <= 1e15 ? number : null;
 }
@@ -118,14 +122,18 @@ export function parseEntryAmount(value, currency) {
   if (/^\(-?[\d.,]+\)$/.test(text))
     text = `-${text.slice(1, -1).replace(/^-/, "")}`;
   else if (/^[\d.,]+-$/.test(text)) text = `-${text.slice(0, -1)}`;
-  if (!/^-?[\d.,]+$/.test(text)) return null;
-  if (usesDotThousands(text))
-    text = text.replaceAll(".", "");
+  if (!/^[+-]?[\d.,]+$/.test(text)) return null;
+  if (usesDotThousands(text)) text = text.replaceAll(".", "");
   return parseAmount(text);
 }
 export function usesDotThousands(value) {
-  const text = amountText(value).replace(/^\((-?[\d.,]+)\)$/, "$1");
-  return /^-?\d{1,3}(?:\.\d{3})+$/.test(text);
+  const text = amountText(value)
+    .replace(/^([\d.,]+)-$/, "-$1")
+    .replace(/^\((-?[\d.,]+)\)$/, "$1");
+  return /^[+-]?\d{1,3}(?:\.\d{3})+$/.test(text);
+}
+export function hasLeadingPlus(value) {
+  return amountText(value).startsWith("+");
 }
 export function amountFormatError(currency) {
   return currency === "VND"
@@ -206,7 +214,8 @@ export function guessMapping(headers) {
       .map((p) => headers.find((h) => p.test(normalize(h))))
       .find(Boolean) || "";
   const foldHeader = (h) =>
-    h.normalize("NFD")
+    h
+      .normalize("NFD")
       .replace(/\p{M}/gu, "")
       .toLowerCase()
       .replace(/đ/g, "d")
@@ -230,8 +239,12 @@ export function guessMapping(headers) {
     );
   return {
     date:
-      match([/^date$/, /transaction.?date/, /booking.?date/, /posting.?date/]) ||
-      match([/^ngay(?:giaodich|hachtoan|ghiso)?$/], foldHeader),
+      match([
+        /^date$/,
+        /transaction.?date/,
+        /booking.?date/,
+        /posting.?date/,
+      ]) || match([/^ngay(?:giaodich|hachtoan|ghiso)?$/], foldHeader),
     description:
       match([/description/, /merchant/, /narration/, /details/]) ||
       match([/^(?:mota|noidung)(?:giaodich)?$/], foldHeader),

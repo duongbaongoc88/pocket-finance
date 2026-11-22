@@ -63,6 +63,7 @@ import {
   parseEntryAmount,
   usesDotThousands,
   amountFormatError,
+  hasLeadingPlus,
   withImportSource,
 } from "./finance.mjs";
 import {
@@ -785,7 +786,7 @@ function App() {
                 onClick={() => setPage(key)}
                 aria-current={page === key ? "page" : undefined}
               >
-                <Icon size={19} />
+                <Icon aria-hidden="true" size={19} />
                 <span>{label}</span>
                 {page === key && <span className="nav-dot" />}
               </button>
@@ -793,14 +794,14 @@ function App() {
           </nav>
           <div className="sidebar-bottom">
             <div className="privacy-icon">
-              <ShieldCheck size={23} />
+              <ShieldCheck aria-hidden="true" size={23} />
             </div>
             <strong>Just you and your money.</strong>
             <p>
               Your ledger stays in this browser. No bank login. No tracking.
             </p>
             <button className="text-button" onClick={() => setPage("settings")}>
-              About your data <ArrowRight size={14} />
+              About your data <ArrowRight aria-hidden="true" size={14} />
             </button>
           </div>
         </aside>
@@ -821,7 +822,7 @@ function App() {
                 aria-label="Open settings"
                 onClick={() => setPage("settings")}
               >
-                N
+                <Settings size={18} aria-hidden="true" />
               </button>
             </div>
           </header>
@@ -875,7 +876,7 @@ function App() {
                   You’re exploring sample data.
                 </span>
                 <button onClick={() => switchMode("personal")}>
-                  Start my own ledger <ArrowRight size={15} />
+                  Start my own ledger <ArrowRight aria-hidden="true" size={15} />
                 </button>
               </div>
             )}
@@ -907,7 +908,7 @@ function App() {
                     className="secondary"
                     onClick={() => setModal({ type: "budget" })}
                   >
-                    <Pencil size={16} /> Edit budgets
+                    <Pencil aria-hidden="true" size={16} /> Edit budgets
                   </button>
                 )}
                 {page !== "settings" && (
@@ -915,7 +916,7 @@ function App() {
                     className="primary"
                     onClick={() => setModal({ type: "transaction" })}
                   >
-                    <Plus size={17} /> Add transaction
+                    <Plus aria-hidden="true" size={17} /> Add transaction
                   </button>
                 )}
               </div>
@@ -927,7 +928,7 @@ function App() {
                     aria-label="Previous month"
                     onClick={() => shiftMonth(-1)}
                   >
-                    <ChevronLeft size={17} />
+                    <ChevronLeft aria-hidden="true" size={17} />
                   </button>
                   <label className="month-label">
                     {monthName}
@@ -941,7 +942,7 @@ function App() {
                     />
                   </label>
                   <button aria-label="Next month" onClick={() => shiftMonth(1)}>
-                    <ChevronRight size={17} />
+                    <ChevronRight aria-hidden="true" size={17} />
                   </button>
                 </div>
                 <div className="period-note">
@@ -969,7 +970,7 @@ function App() {
                               : "Budget left this month"
                             : "Income not entered"}
                       </span>
-                      <Wallet size={19} />
+                      <Wallet aria-hidden="true" size={19} />
                     </div>
                     <div className="stat-value">{primaryValue}</div>
                     <div className="stat-foot">
@@ -985,7 +986,7 @@ function App() {
                           </span>
                         </>
                       )}{" "}
-                      <ArrowUpRight size={15} />
+                      <ArrowUpRight aria-hidden="true" size={15} />
                     </div>
                   </div>
                   <Stat
@@ -1040,8 +1041,8 @@ function App() {
                     />
                     <div className="chart-bottom">
                       <span>
-                        <span className="tiny-icon">
-                          <TrendingUp size={14} />
+                        <span className="tiny-icon" aria-hidden="true">
+                          <TrendingUp aria-hidden="true" size={14} />
                         </span>
                         {!sorted.length
                           ? "Add your first transaction to see your monthly rhythm."
@@ -1063,7 +1064,7 @@ function App() {
                         <p>The things your money made happen.</p>
                       </div>
                       <span className="round-icon">
-                        <ChartNoAxesCombined size={17} />
+                        <ChartNoAxesCombined aria-hidden="true" size={17} />
                       </span>
                     </div>
                     <Donut
@@ -1115,7 +1116,7 @@ function App() {
                         className="text-button"
                         onClick={jumpTransactions}
                       >
-                        View all <ArrowRight size={15} />
+                        View all <ArrowRight aria-hidden="true" size={15} />
                       </button>
                     </div>
                     <TransactionList
@@ -1150,7 +1151,7 @@ function App() {
                       </div>
                     ) : (
                       <div className="small-empty">
-                        <Target size={28} />
+                        <Target aria-hidden="true" size={28} />
                         <p>Give your money a little direction.</p>
                       </div>
                     )}
@@ -1161,12 +1162,12 @@ function App() {
                       {Object.keys(budget).length
                         ? "See your budgets"
                         : "Create a budget"}
-                      <ArrowRight size={15} />
+                      <ArrowRight aria-hidden="true" size={15} />
                     </button>
                   </section>
                 </div>
                 <div className="bottom-note">
-                  <ShieldCheck size={15} /> A private space for your everyday
+                  <ShieldCheck aria-hidden="true" size={15} /> A private space for your everyday
                   money. Stored on this browser, not on a server.
                 </div>
               </>
@@ -1175,7 +1176,7 @@ function App() {
               <section className="panel all-transactions">
                 <div className="transactions-toolbar">
                   <div className="search-field">
-                    <Search size={17} />
+                    <Search aria-hidden="true" size={17} />
                     <input
                       aria-label="Search transactions"
                       placeholder="Search transactions…"
@@ -1207,14 +1208,14 @@ function App() {
                     className="secondary"
                     onClick={() => setModal({ type: "import" })}
                   >
-                    <Upload size={16} /> Import CSV
+                    <Upload aria-hidden="true" size={16} /> Import CSV
                   </button>
                   <button
                     className="secondary icon-on-mobile"
                     onClick={exportCSV}
                     aria-label="Export all transactions as CSV"
                   >
-                    <Download size={16} />
+                    <Download aria-hidden="true" size={16} />
                     <span>Export all</span>
                   </button>
                 </div>
@@ -1293,7 +1294,7 @@ function App() {
                           aria-label={`Edit ${category} budget`}
                           onClick={() => setModal({ type: "budget", category })}
                         >
-                          <Pencil size={15} />
+                          <Pencil aria-hidden="true" size={15} />
                         </button>
                       </div>
                       <BudgetMeter
@@ -1317,7 +1318,7 @@ function App() {
               <div className="settings-grid">
                 <section className="panel settings-panel">
                   <div className="section-icon">
-                    <Settings size={22} />
+                    <Settings aria-hidden="true" size={22} />
                   </div>
                   <h2>A ledger that feels like yours</h2>
                   <p>Choose how your amounts appear.</p>
@@ -1365,12 +1366,12 @@ function App() {
                     onClick={() => switchMode(demo ? "personal" : "demo")}
                   >
                     {demo ? "Start my own ledger" : "Explore demo data"}{" "}
-                    <ArrowRight size={16} />
+                    <ArrowRight aria-hidden="true" size={16} />
                   </button>
                 </section>
                 <section className="panel settings-panel">
                   <div className="section-icon">
-                    <ShieldCheck size={22} />
+                    <ShieldCheck aria-hidden="true" size={22} />
                   </div>
                   <h2>Your data belongs to you</h2>
                   <p>
@@ -1387,7 +1388,7 @@ function App() {
                       </span>
                     </div>
                     <button className="secondary" onClick={backup}>
-                      <Download size={16} /> Backup
+                      <Download aria-hidden="true" size={16} /> Backup
                     </button>
                   </div>
                   <div className="setting-action">
@@ -1398,7 +1399,7 @@ function App() {
                       </span>
                     </div>
                     <label className="secondary file-button">
-                      <Upload size={16} /> Restore
+                      <Upload aria-hidden="true" size={16} /> Restore
                       <input
                         type="file"
                         accept=".json,application/json"
@@ -1415,7 +1416,7 @@ function App() {
                       <span>A CSV for spreadsheets or another app.</span>
                     </div>
                     <button className="secondary" onClick={exportCSV}>
-                      <FileSpreadsheet size={16} /> CSV
+                      <FileSpreadsheet aria-hidden="true" size={16} /> CSV
                     </button>
                   </div>
                   <div className="danger-zone">
@@ -1427,12 +1428,12 @@ function App() {
                         setModal({ type: "clear", original: store })
                       }
                     >
-                      <Trash2 size={15} /> Clear ledger
+                      <Trash2 aria-hidden="true" size={15} /> Clear ledger
                     </button>
                   </div>
                 </section>
                 <div className="settings-tip">
-                  <CircleHelp size={20} />
+                  <CircleHelp aria-hidden="true" size={20} />
                   <p>
                     Using another phone or browser? Download a backup here, then
                     restore it there to move your ledger.
@@ -1476,11 +1477,11 @@ function App() {
               }
             >
               {notice.error || notice.kind === "undo-reset" ? (
-                <CircleHelp size={18} />
+                <CircleHelp aria-hidden="true" size={18} />
               ) : notice.kind === "download" ? (
-                <Download size={18} />
+                <Download aria-hidden="true" size={18} />
               ) : (
-                <Check size={18} />
+                <Check aria-hidden="true" size={18} />
               )}
               <span>
                 {notice.kind === "download" && (
@@ -1494,7 +1495,7 @@ function App() {
                 aria-label="Dismiss notification"
                 onClick={() => setNotice(null)}
               >
-                <X size={15} />
+                <X aria-hidden="true" size={15} />
               </button>
             </div>
           )}
@@ -1530,7 +1531,7 @@ function App() {
                     key={action.id}
                     data-undo-id={action.id}
                   >
-                    <Check size={18} />
+                    <Check aria-hidden="true" size={18} />
                     <span className="undo-message" title={action.text}>
                       {action.text}
                     </span>
@@ -1547,7 +1548,7 @@ function App() {
                       aria-label={`Dismiss undo: ${action.text}`}
                       onClick={() => removeUndoAction(action.id)}
                     >
-                      <X size={15} />
+                      <X aria-hidden="true" size={15} />
                     </button>
                   </div>
                 ))}
@@ -1562,7 +1563,7 @@ function App() {
               onClick={() => setPage(key)}
               aria-current={page === key ? "page" : undefined}
             >
-              <Icon size={21} />
+              <Icon aria-hidden="true" size={21} />
               <span>{label}</span>
             </button>
           ))}
@@ -1681,7 +1682,7 @@ function App() {
             </p>
             <div className="modal-actions">
               <button className="secondary" onClick={backup}>
-                <Download size={16} /> Back up first
+                <Download aria-hidden="true" size={16} /> Back up first
               </button>
               <LedgerReplacementButton
                 onConfirm={async () => {
@@ -1816,7 +1817,7 @@ function CategoryManager({ ledger, onSave }) {
           <option value="income">Income</option>
         </select>
         <button className="secondary" type="submit">
-          <Plus size={16} />
+          <Plus aria-hidden="true" size={16} />
           Add
         </button>
       </form>
@@ -1898,7 +1899,7 @@ function CategoryManager({ ledger, onSave }) {
                         setError("");
                       }}
                     >
-                      <Pencil size={15} />
+                      <Pencil aria-hidden="true" size={15} />
                     </button>
                     <button
                       className="icon-button"
@@ -1909,7 +1910,7 @@ function CategoryManager({ ledger, onSave }) {
                         setError("");
                       }}
                     >
-                      <Trash2 size={15} />
+                      <Trash2 aria-hidden="true" size={15} />
                     </button>
                   </div>
                 )}
@@ -1932,7 +1933,7 @@ function Stat({ label, value, icon: Icon, tone, foot }) {
       <div className="stat-top">
         <span>{label}</span>
         <span className={`stat-icon ${tone}`}>
-          <Icon size={17} />
+          <Icon aria-hidden="true" size={17} />
         </span>
       </div>
       <div className="stat-value">{value}</div>
@@ -1946,7 +1947,7 @@ function CategoryIcon({ category }) {
     <span
       className={`category-icon category-${categories.indexOf(category) % 6}`}
     >
-      <Icon size={18} />
+      <Icon aria-hidden="true" size={18} />
     </span>
   );
 }
@@ -1997,7 +1998,7 @@ function TransactionList({ list, fmt, onEdit, full = false }) {
       ) : (
         <div className="empty-state">
           <span>
-            <Inbox size={30} />
+            <Inbox aria-hidden="true" size={30} />
           </span>
           <h3>
             {full
@@ -2054,7 +2055,7 @@ function Cashflow({ transactions, month, monthName, fmt }) {
   if (!transactions.length)
     return (
       <div className="empty-state chart-empty">
-        <ChartNoAxesCombined size={32} />
+        <ChartNoAxesCombined aria-hidden="true" size={32} />
         <h3>Your story starts here.</h3>
         <p>Add income or an expense to see your monthly rhythm.</p>
       </div>
@@ -2072,52 +2073,77 @@ function Cashflow({ transactions, month, monthName, fmt }) {
     weeks[Math.floor((Number(t.date.slice(-2)) - 1) / 7)][t.type] += t.amount;
   const max = Math.max(...weeks.flatMap((w) => [w.income, w.expense]), 1);
   return (
-    <div
-      className="cashflow-chart"
-      role="group"
-      aria-label={`Money in, money out: weekly income and expenses for ${monthName}`}
-    >
-      <div className="chart-axis" aria-hidden="true">
-        {[1, 0.75, 0.5, 0.25, 0].map((x) => (
-          <span key={x}>{fmt(max * x, true)}</span>
-        ))}
-      </div>
-      <div className="chart-plot">
-        <div className="grid-lines" aria-hidden="true">
-          {[0, 1, 2, 3, 4].map((x) => (
-            <i key={x} />
+    <>
+      <div
+        className="cashflow-chart"
+        role="group"
+        aria-label={`Money in, money out: weekly income and expenses for ${monthName}`}
+      >
+        <div className="chart-axis" aria-hidden="true">
+          {[1, 0.75, 0.5, 0.25, 0].map((x) => (
+            <span key={x}>{fmt(max * x, true)}</span>
           ))}
         </div>
-        <div className="bar-groups">
-          {weeks.map((w, i) => (
-            <div className="bar-group" key={i}>
-              <div className="bars">
-                {["income", "expense"].map((type) => (
-                  <div
-                    role="img"
-                    className={`chart-bar ${type}`}
-                    key={type}
-                    style={{
-                      height: `${(w[type] / max) * 100}%`,
-                      minHeight: w[type] ? 3 : 0,
-                    }}
-                    aria-label={`Week ${i + 1} ${type}: ${fmt(w[type])}`}
-                  >
-                    <span className="bar-tooltip">
-                      Week {i + 1} {type}
-                      <strong>{fmt(w[type])}</strong>
-                    </span>
-                  </div>
-                ))}
+        <div className="chart-plot">
+          <div className="grid-lines" aria-hidden="true">
+            {[0, 1, 2, 3, 4].map((x) => (
+              <i key={x} />
+            ))}
+          </div>
+          <div className="bar-groups">
+            {weeks.map((w, i) => (
+              <div className="bar-group" key={i}>
+                <div className="bars">
+                  {["income", "expense"].map((type) => (
+                    <div
+                      role="img"
+                      className={`chart-bar ${type}`}
+                      key={type}
+                      style={{
+                        height: `${(w[type] / max) * 100}%`,
+                        minHeight: w[type] ? 3 : 0,
+                      }}
+                      aria-label={`Week ${i + 1} ${type}: ${fmt(w[type])}`}
+                    >
+                      <span className="bar-tooltip">
+                        Week {i + 1} {type}
+                        <strong>{fmt(w[type])}</strong>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <span className="bar-label">
+                  {i * 7 + 1}–{Math.min((i + 1) * 7, days)}
+                </span>
               </div>
-              <span className="bar-label">
-                {i * 7 + 1}–{Math.min((i + 1) * 7, days)}
-              </span>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       </div>
-    </div>
+      <div className="cashflow-data">
+        <table className="cashflow-table">
+          <caption>Weekly amounts · {monthName}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Days</th>
+              <th scope="col">Income</th>
+              <th scope="col">Expenses</th>
+            </tr>
+          </thead>
+          <tbody>
+            {weeks.map((w, i) => (
+              <tr key={i}>
+                <th scope="row">
+                  {i * 7 + 1}–{Math.min((i + 1) * 7, days)}
+                </th>
+                <td>{fmt(w.income)}</td>
+                <td>{fmt(w.expense)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 function Donut({ spending, total, fmt }) {
@@ -2208,7 +2234,10 @@ function Modal({ title, children, onClose, wide = false, dirty = false }) {
     if (!dirty) return onClose();
     if (!discard) {
       const node = document.activeElement;
-      discardOrigin.current = { node, index: dialogControls(ref.current).indexOf(node) };
+      discardOrigin.current = {
+        node,
+        index: dialogControls(ref.current).indexOf(node),
+      };
     }
     setDiscard(true);
   };
@@ -2220,7 +2249,9 @@ function Modal({ title, children, onClose, wide = false, dirty = false }) {
       // before paint instead of leaving focus on the removed prompt's button.
       const { node, index } = discardOrigin.current;
       const controls = dialogControls(ref.current);
-      const target = controls.includes(node) ? node : controls[index] || controls[0];
+      const target = controls.includes(node)
+        ? node
+        : controls[index] || controls[0];
       target?.focus();
       discardOrigin.current = null;
     }
@@ -2266,13 +2297,17 @@ function Modal({ title, children, onClose, wide = false, dirty = false }) {
         // Native modal dialogs make the page inert but can still Tab into
         // browser chrome. Recompute the edges as import/discard controls change.
         const controls = dialogControls(dialog);
-        const first = controls[0], last = controls.at(-1);
+        const first = controls[0],
+          last = controls.at(-1);
         if (!first) {
           e.preventDefault();
           return;
         }
         const active = dialog.ownerDocument.activeElement;
-        if (active === (e.shiftKey ? first : last) || !controls.includes(active)) {
+        if (
+          active === (e.shiftKey ? first : last) ||
+          !controls.includes(active)
+        ) {
           e.preventDefault();
           (e.shiftKey ? last : first).focus();
         }
@@ -2306,7 +2341,7 @@ function Modal({ title, children, onClose, wide = false, dirty = false }) {
           aria-label="Close dialog"
           onClick={requestClose}
         >
-          <X size={20} />
+          <X aria-hidden="true" size={20} />
         </button>
       </div>
       {feedback?.error && (
@@ -2391,13 +2426,17 @@ function TransactionModal({
       setError((current) => ({ ...current, amount: undefined }));
   };
   const signedAmount = parseEntryAmount(form.amount, currency);
-  const amount = form.type === "expense" && signedAmount !== null
-    ? Math.abs(signedAmount)
-    : signedAmount;
+  const amount =
+    form.type === "expense" && signedAmount !== null
+      ? Math.abs(signedAmount)
+      : signedAmount;
   async function submit(e) {
     e.preventDefault();
     const errors = {};
-    if (form.type === "income" && signedAmount < 0)
+    if (form.type === "expense" && hasLeadingPlus(form.amount))
+      errors.amount =
+        "A plus sign means income. Switch to Income, or remove the plus sign for an expense.";
+    else if (form.type === "income" && signedAmount < 0)
       errors.amount =
         "Negative amounts are expenses. Switch to Expense, or enter a positive income amount.";
     else if (
@@ -2485,9 +2524,9 @@ function TransactionModal({
               }}
             >
               {type === "income" ? (
-                <ArrowDownLeft size={17} />
+                <ArrowDownLeft aria-hidden="true" size={17} />
               ) : (
-                <ArrowUpRight size={17} />
+                <ArrowUpRight aria-hidden="true" size={17} />
               )}{" "}
               {type === "income" ? "Income" : "Expense"}
             </button>
@@ -2520,8 +2559,9 @@ function TransactionModal({
               : "Use a dot for decimals, e.g. 1,234.56."}
             {form.type === "expense"
               ? " Enter the amount with or without a minus sign."
-              : " Enter a positive income amount."}
-            {amount > 0 &&
+              : " Enter a positive income amount; a leading + is optional."}
+            {!(form.type === "expense" && hasLeadingPlus(form.amount)) &&
+            amount > 0 &&
             (currency !== "VND" || Number.isInteger(amount))
               ? ` ${money(amount, currency)}`
               : ""}
@@ -2620,7 +2660,7 @@ function TransactionModal({
                 onDelete(transaction.id, original.current, event)
               }
             >
-              <Trash2 size={16} />
+              <Trash2 aria-hidden="true" size={16} />
               Delete
             </button>
           ) : (
@@ -2629,7 +2669,7 @@ function TransactionModal({
             </button>
           )}
           <button className="primary" type="submit">
-            <Check size={16} />
+            <Check aria-hidden="true" size={16} />
             {transaction ? "Save changes" : "Add transaction"}
           </button>
           {!transaction && (

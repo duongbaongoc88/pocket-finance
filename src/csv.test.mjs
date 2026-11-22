@@ -12,6 +12,7 @@ import {
   withImportSource,
   parseEntryAmount,
   usesDotThousands,
+  hasLeadingPlus,
 } from "./finance.mjs";
 import { importCurrencies, dateWarnings, dateOrderError } from "./csv.mjs";
 test("VND currency decorations and accounting signs preserve grouped expense amounts and duplicate identity", () => {
@@ -87,6 +88,55 @@ test("accounting parentheses keep an optional leading minus negative, never doub
       assert.equal(parseEntryAmount(value, currency), null, `${currency}: ${value}`);
     }
   }
+});
+test("trailing-minus decimal currency amounts preserve expense direction and duplicate identity", () => {
+  for (const currency of ["USD", "EUR", "GBP"]) {
+    let existing;
+    const symbol = { USD: "$", EUR: "€", GBP: "£" }[currency];
+    for (const amount of ["20.00-", "20.00−", `${currency} 20.00-`, `${symbol}20.00-`, `20.00- ${currency}`, "(20.00)", "-20.00"]) {
+      const source = readCSV(`Date,Description,Amount,Reference\n2026-11-16,Coffee,${amount},TRAIL-01`);
+      const result = mapRows(source.rows, guessMapping(source.headers), { currency });
+      assert.deepEqual(result.invalid, [], `${currency}: ${amount}`);
+      assert.equal(result.valid[0].type, "expense");
+      assert.equal(result.valid[0].amount, 20);
+      if (!existing) existing = result.valid;
+      assert.equal(deduplicate(result.valid, existing).skipped, 1);
+    }
+    assert.equal(parseEntryAmount("60,000.25-", currency), -60000.25);
+    for (const amount of ["-20.00-", "+20.00-", "20.00--", "20-00", "(20.00)-", "20.000-", "20,00-", "20.00+"]) {
+      assert.equal(parseEntryAmount(amount, currency), null, `${currency}: ${amount}`);
+    }
+  }
+});
+test("one leading plus denotes positive income without relaxing sign or separator validation", () => {
+  assert.equal(parseEntryAmount("+60.000", "VND"), 60000);
+  assert.equal(parseEntryAmount("₫ +60.000", "VND"), 60000);
+  for (const currency of ["USD", "EUR", "GBP"]) {
+    assert.equal(parseEntryAmount("+60.00", currency), 60);
+    assert.equal(parseEntryAmount("+60,000.25", currency), 60000.25);
+    assert.equal(parseEntryAmount("+60.000", currency), null);
+  }
+  for (const currency of ["VND", "USD", "EUR", "GBP"]) {
+    for (const value of ["++60000", "+-60000", "-+60000", "(+60000)", "+60000-", "60000+", "+1,000,000,000,000,001"]) {
+      assert.equal(parseEntryAmount(value, currency), null, `${currency}: ${value}`);
+    }
+  }
+  for (const value of ["+60000", "₫ +60.000", "$ +60.00", "USD +60.00"]) {
+    assert.equal(hasLeadingPlus(value), true, value);
+  }
+  for (const value of ["60000", "-60000", "(60000)", "60000+"]) {
+    assert.equal(hasLeadingPlus(value), false, value);
+  }
+  assert.equal(usesDotThousands("+60.000"), true);
+  assert.equal(usesDotThousands("+60.00"), false);
+  assert.equal(usesDotThousands("60.000-"), true);
+  assert.equal(usesDotThousands("60.000−"), true);
+  assert.equal(usesDotThousands("60.00-"), false);
+  const source = readCSV("Date,Description,Amount\n2026-11-16,Pay,+20.00");
+  const result = mapRows(source.rows, guessMapping(source.headers), { currency: "USD" });
+  assert.deepEqual(result.invalid, []);
+  assert.equal(result.valid[0].type, "income");
+  assert.equal(result.valid[0].amount, 20);
 });
 test("automatic and explicit header rows retain their effective and detected positions", () => {
   const text = "Bank export\nAccount,XXXX\nCurrency,VND\n\nDate,Description,Amount\n2026-11-16,Coffee,-60000";

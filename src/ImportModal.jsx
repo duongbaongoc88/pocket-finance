@@ -40,9 +40,8 @@ export default function CSVImportModal({
     fileInput = useRef(null),
     fileFocus = useRef(null);
   useLayoutEffect(() => {
-    // The native picker returns focus to a file input that the loaded review
-    // replaces; Change does the reverse. Follow either replacement before paint,
-    // unless the user already moved to another control during an async read.
+    // Loading hides the file input. Keep focus inside the review unless the
+    // user already moved to another control during an async read.
     const request = fileFocus.current;
     if (request?.target === (source ? "review" : "picker")) {
       if (
@@ -55,7 +54,8 @@ export default function CSVImportModal({
     // A failed reparse can remove the next control after Header row.
     if (error) {
       fileFocus.current = null;
-      if (document.activeElement === document.body) headerInput.current?.focus();
+      if (document.activeElement === document.body)
+        headerInput.current?.focus();
     }
   }, [source, error]);
   const fieldsReady =
@@ -231,30 +231,46 @@ export default function CSVImportModal({
         </label>
       </div>
       {loading && (
-        <p className="helper" role="status">Reading CSV…</p>
+        <p className="helper" role="status">
+          Reading CSV…
+        </p>
       )}
-      {!source ? (
-        <label className="upload-zone">
-          <Upload size={28} />
-          <strong>Choose a CSV file</strong>
-          <p>Up to 5 MB · 10,000 rows</p>
-          <input
-            ref={fileInput}
-            type="file"
-            accept=".csv,text/csv"
-            onChange={(e) => {
-              const selected = e.target.files[0];
-              if (!selected) return;
-              fileFocus.current = { origin: e.currentTarget, target: "review" };
-              setDateOrder("");
-              load(selected);
-            }}
-          />
-        </label>
-      ) : (
+      <label
+        className="upload-zone"
+        style={source ? { display: "none" } : undefined}
+      >
+        <Upload aria-hidden="true" size={28} />
+        <strong>Choose a CSV file</strong>
+        <p>Up to 5 MB · 10,000 rows</p>
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".csv,text/csv"
+          onClick={(e) => {
+            // Keep the loaded File separately, but let selecting the same
+            // path fire change again. Cancel must not touch review state.
+            e.currentTarget.value = "";
+          }}
+          onCancel={() => {
+            (source ? changeButton : fileInput).current?.focus();
+          }}
+          onChange={(e) => {
+            const selected = e.target.files[0];
+            if (!selected) return;
+            fileFocus.current = {
+              origin: source ? changeButton.current : e.currentTarget,
+              target: "review",
+            };
+            loadSettings.current = null;
+            setDateOrder("");
+            load(selected);
+          }}
+        />
+      </label>
+      {source && (
         <>
           <div className="selected-file">
-            <FileSpreadsheet size={24} />
+            <FileSpreadsheet aria-hidden="true" size={24} />
             <div>
               <strong>{source.name}</strong>
               <span>
@@ -265,15 +281,7 @@ export default function CSVImportModal({
             <button
               ref={changeButton}
               className="text-button"
-              onClick={(e) => {
-                ++loadVersion.current;
-                loadSettings.current = null;
-                fileFocus.current = { origin: e.currentTarget, target: "picker" };
-                setLoading(false);
-                setSource(null);
-                file.current = null;
-                setConfirmed(false);
-              }}
+              onClick={() => fileInput.current?.click()}
             >
               Change
             </button>
@@ -316,7 +324,9 @@ export default function CSVImportModal({
                 >
                   <option value="">Not used</option>
                   {source.headers.map((h) => (
-                    <option key={h} value={h}>{h}</option>
+                    <option key={h} value={h}>
+                      {h}
+                    </option>
                   ))}
                 </select>
               </label>
@@ -450,7 +460,8 @@ export default function CSVImportModal({
             <div className="alert error">
               <strong>
                 {result.invalid.length}{" "}
-                {result.invalid.length === 1 ? "row" : "rows"} cannot be imported.
+                {result.invalid.length === 1 ? "row" : "rows"} cannot be
+                imported.
               </strong>
               <ul>
                 {result.invalid.slice(0, 15).map((r) => (
@@ -490,8 +501,8 @@ export default function CSVImportModal({
                   : "rows"}{" "}
                 {previewPage * 50 + 1}
                 {result.valid.length - previewPage * 50 > 1 &&
-                  `–${Math.min((previewPage + 1) * 50, result.valid.length)}`} of{" "}
-                {result.valid.length}
+                  `–${Math.min((previewPage + 1) * 50, result.valid.length)}`}{" "}
+                of {result.valid.length}
               </h3>
               <div className="import-preview">
                 {result.valid
@@ -628,7 +639,7 @@ export default function CSVImportModal({
             )
           }
         >
-          <Check size={16} />
+          <Check aria-hidden="true" size={16} />
           Import {incoming.length || ""}{" "}
           {incoming.length === 1 ? "transaction" : "transactions"}
         </button>
