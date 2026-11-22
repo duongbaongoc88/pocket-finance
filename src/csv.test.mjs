@@ -10,8 +10,68 @@ import {
   emptyLedger,
   toCSV,
   withImportSource,
+  parseEntryAmount,
 } from "./finance.mjs";
 import { importCurrencies, dateWarnings, dateOrderError } from "./csv.mjs";
+test("VND currency decorations and accounting signs preserve grouped expense amounts and duplicate identity", () => {
+  const formats = [
+    "-60.000 ₫", "(60.000)", "60.000-", "-60.000", "-60,000 ₫",
+    "(60000)", "(60,000)", "(60.000 ₫)", "₫(60.000)",
+    "(60.000) VND", "60.000 VND-", "-VND 60.000", "-60.000\u00a0₫",
+  ];
+  let existing;
+  for (const value of formats) {
+    const source = readCSV(
+      `Ngày,Mô tả,Số tiền,Số tham chiếu\n16/11/2026,Chi thử,"${value}",QA-AMT-01`,
+    );
+    const result = mapRows(source.rows, guessMapping(source.headers), {
+      currency: "VND", dayFirst: true,
+    });
+    assert.deepEqual(result.invalid, [], value);
+    assert.equal(result.valid[0].amount, 60000, value);
+    assert.equal(result.valid[0].type, "expense", value);
+    assert.equal(result.valid[0].date, "2026-11-16", value);
+    assert.equal(result.valid[0].reference, "QA-AMT-01", value);
+    if (!existing) {
+      existing = validateLedger({
+        ...emptyLedger(), currency: "VND", transactions: result.valid,
+      }).transactions;
+      existing[0].amount = 65000;
+    }
+    assert.equal(deduplicate(result.valid, existing).skipped, 1, value);
+  }
+  assert.equal(parseEntryAmount("(1.200.000 VND)", "VND"), -1200000);
+  assert.equal(parseEntryAmount("1.200.000 ₫", "VND"), 1200000);
+});
+test("VND grouping rejects malformed signs and separators without changing other currencies", () => {
+  for (const value of [
+    "(60.000", "60.000)", "(-60.000)", "(60.000)-", "-60.000-",
+    "60.00.0", "6.00.000", "60,00", "60.000,00", "abc60.000", "6e4",
+    "60..000", "[60000]", "60.000.",
+  ]) assert.equal(parseEntryAmount(value, "VND"), null, value);
+  for (const currency of ["USD", "EUR", "GBP", undefined]) {
+    for (const value of ["-60.000", "(60.000)", "60.000-"])
+      assert.equal(parseEntryAmount(value, currency), null, `${currency}: ${value}`);
+    assert.equal(parseEntryAmount("(60,000.25)", currency), -60000.25);
+  }
+  const unsupported = readCSV("Date,Description,Amount\n2026-11-16,Unsupported,-60.000");
+  const usd = mapRows(unsupported.rows, guessMapping(unsupported.headers), { currency: "USD" });
+  assert.equal(usd.valid.length, 0);
+  assert.match(usd.invalid[0].reason, /number format for USD/);
+  assert.match(usd.invalid[0].reason, /comma thousands.*dot for decimals/);
+  const source = readCSV(
+    'Date,Description,Debit,Credit\n2026-11-16,Coffee,"60.000 ₫",\n2026-11-17,Salary,,"1.200.000 VND"',
+  );
+  const result = mapRows(source.rows, guessMapping(source.headers), { currency: "VND" });
+  assert.deepEqual(result.invalid, []);
+  assert.deepEqual(result.valid.map(({ amount, type }) => ({ amount, type })), [
+    { amount: 60000, type: "expense" }, { amount: 1200000, type: "income" },
+  ]);
+  const fractional = readCSV("Date,Description,Amount\n2026-11-16,Fraction,-60.25");
+  assert.match(mapRows(fractional.rows, guessMapping(fractional.headers), {
+    currency: "VND",
+  }).invalid[0].reason, /whole đồng/);
+});
 test("Vietnamese core header aliases preserve source keys and English precedence", () => {
   for (const headers of [
     ["Ngày", "Mô tả", "Số tiền"],

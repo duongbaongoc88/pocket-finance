@@ -91,25 +91,37 @@ export function validDate(value, dayFirst = true) {
     return null;
   return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
+function amountText(value) {
+  return String(value ?? "")
+    .trim()
+    .replace(/[₫$€£\s]/g, "")
+    .replace(/VND|USD|EUR|GBP/gi, "");
+}
 export function parseAmount(value) {
-  let s = String(value ?? "").trim();
+  let s = amountText(value);
   if (!s) return null;
   const negative = /^\(.*\)$/.test(s);
-  s = s
-    .replace(/[₫$€£\s]/g, "")
-    .replace(/VND|USD|EUR|GBP/gi, "")
-    .replace(/[()]/g, "");
+  s = s.replace(/[()]/g, "");
   if (!/^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(s)) return null;
   const number = Number(s.replaceAll(",", "")) * (negative ? -1 : 1);
   return Number.isFinite(number) && Math.abs(number) <= 1e15 ? number : null;
 }
 export function parseEntryAmount(value, currency) {
-  const text = String(value ?? "").trim();
-  return parseAmount(
-    currency === "VND" && /^-?\d{1,3}(?:\.\d{3})+$/.test(text)
-      ? text.replaceAll(".", "")
-      : text,
-  );
+  if (currency !== "VND") return parseAmount(value);
+  // Remove the same currency decorations as the general parser before testing
+  // grouping. Require one unambiguous sign, including bank accounting formats.
+  let text = amountText(value);
+  if (/^\([\d.,]+\)$/.test(text)) text = `-${text.slice(1, -1)}`;
+  else if (/^[\d.,]+-$/.test(text)) text = `-${text.slice(0, -1)}`;
+  if (!/^-?[\d.,]+$/.test(text)) return null;
+  if (/^-?\d{1,3}(?:\.\d{3})+$/.test(text))
+    text = text.replaceAll(".", "");
+  return parseAmount(text);
+}
+function amountFormatError(currency) {
+  return currency === "VND"
+    ? "Invalid number format. Use whole đồng with comma or dot thousands (for example 60,000 or 60.000)."
+    : `Invalid number format${currency ? ` for ${currency}` : ""}. Use comma thousands and a dot for decimals (for example 60,000 or 60.00), not dot-separated thousands.`;
 }
 export function readCSV(text, { headerRow } = {}) {
   text = text.replace(/^\uFEFF/, "");
@@ -281,7 +293,7 @@ export function mapRows(
       ) {
         invalid.push({
           row: index + headerRow + 1,
-          reason: "Invalid debit or credit amount",
+          reason: `Invalid debit or credit amount. ${amountFormatError(currency)}`,
         });
         continue;
       }
@@ -308,7 +320,9 @@ export function mapRows(
           ? "Invalid date"
           : !description
             ? "Missing description"
-            : "Invalid or zero amount",
+            : amount === null
+              ? amountFormatError(currency)
+              : "Invalid or zero amount",
       });
       continue;
     }

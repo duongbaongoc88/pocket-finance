@@ -2172,6 +2172,20 @@ function Donut({ spending, total, fmt }) {
     </div>
   );
 }
+function dialogControls(dialog) {
+  return [
+    ...dialog.querySelectorAll(
+      'button, input, select, textarea, a[href], [tabindex], [contenteditable="true"], summary',
+    ),
+  ].filter(
+    (control) =>
+      control.tabIndex >= 0 &&
+      !control.matches(":disabled") &&
+      !control.closest("[hidden], [inert]") &&
+      control.getClientRects().length > 0 &&
+      getComputedStyle(control).visibility === "visible",
+  );
+}
 function Modal({ title, children, onClose, wide = false, dirty = false }) {
   const ref = useRef();
   const context = React.useContext(DialogFocus);
@@ -2179,7 +2193,28 @@ function Modal({ title, children, onClose, wide = false, dirty = false }) {
     feedback = context?.notice,
     feedbackRef = useRef();
   const [discard, setDiscard] = useState(false);
-  const requestClose = () => (dirty ? setDiscard(true) : onClose());
+  const discardOrigin = useRef(null);
+  const requestClose = () => {
+    if (!dirty) return onClose();
+    if (!discard) {
+      const node = document.activeElement;
+      discardOrigin.current = { node, index: dialogControls(ref.current).indexOf(node) };
+    }
+    setDiscard(true);
+  };
+  useLayoutEffect(() => {
+    if (discard) {
+      ref.current.querySelector(".discard-prompt button")?.focus();
+    } else if (discardOrigin.current) {
+      // Draft controls remount after Keep editing. Restore the same tab stop
+      // before paint instead of leaving focus on the removed prompt's button.
+      const { node, index } = discardOrigin.current;
+      const controls = dialogControls(ref.current);
+      const target = controls.includes(node) ? node : controls[index] || controls[0];
+      target?.focus();
+      discardOrigin.current = null;
+    }
+  }, [discard]);
   useEffect(() => {
     if (feedback?.error) feedbackRef.current?.focus();
   }, [feedback]);
@@ -2215,6 +2250,23 @@ function Modal({ title, children, onClose, wide = false, dirty = false }) {
     <dialog
       ref={ref}
       className={`modal ${wide ? "wide" : ""}`}
+      onKeyDown={(e) => {
+        if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
+        const dialog = ref.current;
+        // Native modal dialogs make the page inert but can still Tab into
+        // browser chrome. Recompute the edges as import/discard controls change.
+        const controls = dialogControls(dialog);
+        const first = controls[0], last = controls.at(-1);
+        if (!first) {
+          e.preventDefault();
+          return;
+        }
+        const active = dialog.ownerDocument.activeElement;
+        if (active === (e.shiftKey ? first : last) || !controls.includes(active)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+      }}
       onCancel={(e) => {
         e.preventDefault();
         requestClose();
@@ -2320,12 +2372,22 @@ function TransactionModal({
       document.querySelector("dialog .modal-heading .icon-button")?.click();
     } else onClose();
   };
-  const change = (key, value) => setForm((f) => ({ ...f, [key]: value }));
+  const change = (key, value) => {
+    setForm((f) => ({ ...f, [key]: value }));
+    if (key === "amount")
+      setError((current) => ({ ...current, amount: undefined }));
+  };
+  const signedAmount = parseEntryAmount(form.amount, currency);
+  const amount = form.type === "expense" && signedAmount !== null
+    ? Math.abs(signedAmount)
+    : signedAmount;
   async function submit(e) {
     e.preventDefault();
-    const amount = parseEntryAmount(form.amount, currency);
     const errors = {};
-    if (!Number.isFinite(amount) || amount <= 0 || amount > 1e15)
+    if (form.type === "income" && signedAmount < 0)
+      errors.amount =
+        "Negative amounts are expenses. Switch to Expense, or enter a positive income amount.";
+    else if (!Number.isFinite(amount) || amount <= 0 || amount > 1e15)
       errors.amount =
         "Enter an amount greater than zero, up to 1,000,000,000,000,000.";
     else if (currency === "VND" && !Number.isInteger(amount))
@@ -2392,15 +2454,16 @@ function TransactionModal({
               type="button"
               className={form.type === type ? "selected" : ""}
               aria-pressed={form.type === type}
-              onClick={() =>
+              onClick={() => {
                 setForm({
                   ...form,
                   type,
                   category:
                     ((remembered.current[form.type] = form.category),
                     defaultForType(type)),
-                })
-              }
+                });
+                setError((current) => ({ ...current, amount: undefined }));
+              }}
             >
               {type === "income" ? (
                 <ArrowDownLeft size={17} />
@@ -2436,10 +2499,12 @@ function TransactionModal({
             {currency === "VND"
               ? "Whole đồng; 1,500,000 or 1.500.000 both work."
               : "Use a dot for decimals, e.g. 1,234.56."}
-            {parseEntryAmount(form.amount, currency) > 0 &&
-            (currency !== "VND" ||
-              Number.isInteger(parseEntryAmount(form.amount, currency)))
-              ? ` ${money(parseEntryAmount(form.amount, currency), currency)}`
+            {form.type === "expense"
+              ? " Enter the amount with or without a minus sign."
+              : " Enter a positive income amount."}
+            {amount > 0 &&
+            (currency !== "VND" || Number.isInteger(amount))
+              ? ` ${money(amount, currency)}`
               : ""}
           </span>
         </label>
