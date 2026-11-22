@@ -214,11 +214,22 @@ function App() {
     setUndoExpanded(false);
   }, [store.mode, page, month]);
   useEffect(() => {
-    // Queue every accepted request rather than debouncing rapid clicks.
-    // Keep the existing text node and give assistive technology time to
-    // observe each message before the blank gap for the next one.
+    // Present every request in both channels, including identical rapid
+    // downloads. Replacing the visible text in the click handler lets React
+    // coalesce it even though the separate speech queue still announces both.
     setDownloadSpeech("\u00a0");
     if (!downloadAnnouncement) return;
+    const focused = document.activeElement;
+    if (focused?.closest(".toast[data-download-request]")) {
+      undoFocusRestore.current = { origin: focused };
+    }
+    setNotice((current) =>
+      current?.error || current?.kind === "undo-reset"
+        ? current
+        : { ...downloadAnnouncement, error: false, kind: "download" },
+    );
+    // Keep the existing speech text node and allow a blank gap so assistive
+    // technology can distinguish consecutive requests with the same wording.
     const timer = setTimeout(
       () => setDownloadSpeech(downloadAnnouncement.text),
       250,
@@ -692,11 +703,6 @@ function App() {
       ...queue,
       { id: crypto.randomUUID(), text },
     ]);
-    setNotice({
-      text,
-      error: false,
-      kind: "download",
-    });
   }
   function exportCSV() {
     if (!ledger.transactions.length) {
@@ -1445,6 +1451,10 @@ function App() {
           </div>
           {notice && !(modal && notice.error) && (
             <div
+              key={notice.id}
+              data-download-request={
+                notice.kind === "download" ? notice.id : undefined
+              }
               className={`toast ${notice.error ? "toast-error" : ""}`}
               role={
                 notice.error
