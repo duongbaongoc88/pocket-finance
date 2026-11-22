@@ -30,6 +30,18 @@ test("bank reference aliases preserve identity across differently headed imports
     "Bank Reference Number",
     "Bank Ref",
     "Bank Ref No.",
+    "Ref #",
+    "Ref. No.",
+    "Transaction Reference",
+    "Số tham chiếu",
+    "Số tham chiếu".normalize("NFD"),
+    "SỐ THAM CHIẾU",
+    "So_tham_chieu",
+    " Số   tham chiếu ",
+    "Mã tham chiếu",
+    "Mã giao dịch",
+    "Số giao dịch",
+    "Ma GD",
   ]) {
     const first = statement(header);
     assert.equal(first.invalid.length, 0, header);
@@ -46,7 +58,78 @@ test("bank reference aliases preserve identity across differently headed imports
     guessMapping(["Bank reference", "Reference"]).reference,
     "Reference",
   );
-  assert.equal(guessMapping(["Bank balance", "Reference notes"]).reference, "");
+  assert.equal(
+    guessMapping([
+      "Bank balance",
+      "Reference notes",
+      "Số tiền",
+      "Nội dung tham chiếu",
+      "Transaction description",
+      "Ghi chú giao dịch",
+    ]).reference,
+    "",
+  );
+});
+test("Vietnamese/abbreviated headers skip the correct edited and overlapping reference rows", () => {
+  const parse = (header, rows) => {
+    const source = readCSV(
+      `Date,Description,Amount,Currency,Category,${header}\n${rows}`,
+    );
+    const mapping = guessMapping(source.headers);
+    assert.equal(mapping.reference, source.headers.at(-1));
+    const result = mapRows(source.rows, mapping, {
+      currency: "USD",
+      categoryMapping: { Food: "Food & drinks" },
+    });
+    assert.equal(result.invalid.length, 0);
+    return result.valid;
+  };
+  // Exact rows from the bank tester's b18-reference-control-* files.
+  const control = [
+    "2026-11-05,Metro ride,-2.75,USD,Transport,ISO-01",
+    "2026-11-15,Weekend shift,125.40,USD,Salary,ISO-02",
+    '2026-11-20,"Café, downtown",-4.50,USD,Food,ISO-03',
+    "2026-10-31,Prior month grocery,-20.00,USD,Food,ISO-04",
+  ].join("\n");
+  const existing = parse("Bank reference", control).map((t) =>
+    withImportSource(t),
+  );
+  existing[0].amount = 3.25;
+  const reloaded = validateLedger(
+    JSON.parse(JSON.stringify({
+      ...emptyLedger(),
+      currency: "USD",
+      transactions: existing,
+    })),
+  ).transactions;
+  const before = JSON.stringify(reloaded);
+  for (const header of ["Số tham chiếu", "Ref #"]) {
+    const repeated = deduplicate(parse(header, control), reloaded);
+    assert.equal(repeated.skipped, 4, header);
+    assert.deepEqual(repeated.added, [], header);
+    const overlap = deduplicate(
+      parse(header, [
+        "2026-11-05,Metro ride,-2.75,USD,Transport,ISO-01",
+        "2026-11-05,Metro ride,-2.75,USD,Transport,ISO-01",
+        "2026-11-05,Metro ride,-2.75,USD,Transport,ISO-B01",
+        "2026-11-20,Bus fare,-2.50,USD,Transport,ISO-B02",
+      ].join("\n")),
+      reloaded,
+    );
+    assert.deepEqual(
+      overlap.duplicates.map((t) => t.importRow), [2, 3], header,
+    );
+    assert.deepEqual(
+      overlap.added.map((t) => t.reference), ["ISO-B01", "ISO-B02"], header,
+    );
+    const reused = deduplicate(
+      parse(header, "2026-11-11,Unrelated card charge,-43.25,USD,Shopping,ISO-01"),
+      reloaded,
+    );
+    assert.equal(reused.added.length, 1, header);
+    assert.equal(reused.added[0].reference, "ISO-01", header);
+  }
+  assert.equal(JSON.stringify(reloaded), before);
 });
 test("CSV export/import preserves multiline quoted Vietnamese notes and bank references", () => {
   const original = {

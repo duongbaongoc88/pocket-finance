@@ -182,10 +182,32 @@ export function decodeCSV(buffer, encoding = "auto") {
   }
 }
 export function guessMapping(headers) {
-  const match = (patterns) =>
+  const match = (patterns, normalize = (h) => h.toLowerCase()) =>
     patterns
-      .map((p) => headers.find((h) => p.test(h.toLowerCase())))
+      .map((p) => headers.find((h) => p.test(normalize(h))))
       .find(Boolean) || "";
+  // Preserve existing English-column precedence and the exact source header.
+  // Accent/separator folding is only for recognizing additional aliases.
+  const reference =
+    match([
+      /^reference$/,
+      /^bank[\s_-]*ref(?:erence)?(?:[\s_-]*(?:number|no\.?|id|#))?$/,
+      /transaction.?id/,
+      /reference.?number/,
+    ]) ||
+    match(
+      [
+        /^(?:bank|transaction)?ref(?:erence)?(?:number|no|num|id)?$/,
+        /^(?:bank)?transaction(?:id|number|no)$/,
+        /^(?:so|ma)(?:thamchieu(?:giaodich)?|giaodich|gd)$/,
+      ],
+      (h) =>
+        h.normalize("NFD")
+          .replace(/\p{M}/gu, "")
+          .toLowerCase()
+          .replace(/đ/g, "d")
+          .replace(/[^a-z0-9]/g, ""),
+    );
   return {
     date: match([
       /^date$/,
@@ -207,12 +229,7 @@ export function guessMapping(headers) {
     type: match([/^type$/]),
     category: match([/^category$/]),
     currency: match([/^currency$/, /loại tiền/]),
-    reference: match([
-      /^reference$/,
-      /^bank[\s_-]*ref(?:erence)?(?:[\s_-]*(?:number|no\.?|id|#))?$/,
-      /transaction.?id/,
-      /reference.?number/,
-    ]),
+    reference,
     note: match([/^notes?$/, /^memo$/, /ghi chú/]),
   };
 }
