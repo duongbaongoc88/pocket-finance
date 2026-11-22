@@ -12,6 +12,93 @@ import {
   withImportSource,
 } from "./finance.mjs";
 import { importCurrencies, dateWarnings, dateOrderError } from "./csv.mjs";
+test("Vietnamese core header aliases preserve source keys and English precedence", () => {
+  for (const headers of [
+    ["Ngày", "Mô tả", "Số tiền"],
+    ["NGÀY", "MÔ TẢ", "SỐ TIỀN"],
+    ["Ngay", "Mo_ta", "So-tien"],
+    [" Ngày   giao dịch ", " Mô   tả ", " Số   tiền "],
+    ["Ngày hạch toán", "Nội dung giao dịch", "Số tiền giao dịch"],
+    ["Ngày ghi sổ", "Nội dung", "Số tiền"],
+    ["Ngày", "Mô tả", "Số tiền"].map((h) => h.normalize("NFD")),
+  ]) {
+    const mapping = guessMapping(headers);
+    assert.deepEqual(
+      [mapping.date, mapping.description, mapping.amount],
+      headers,
+    );
+  }
+  const preferred = guessMapping([
+    "Ngày", "Mô tả", "Số tiền", "Date", "Description", "Amount",
+  ]);
+  assert.deepEqual(
+    [preferred.date, preferred.description, preferred.amount],
+    ["Date", "Description", "Amount"],
+  );
+  const unrelated = guessMapping([
+    "Ngày sinh", "Ngày đến hạn", "Mã mô tả", "Ghi chú mô tả",
+    "Số tiền còn lại", "Tổng số tiền", "Số tham chiếu",
+  ]);
+  assert.deepEqual(
+    [unrelated.date, unrelated.description, unrelated.amount],
+    ["", "", ""],
+  );
+});
+test("all-Vietnamese imports retain dates, VND amounts and edited reference identity", () => {
+  const source = readCSV([
+    "Ngày,Mô tả,Số tiền,Số tham chiếu",
+    "20/11/2026,Highlands Coffee,-60.000,VCB001",
+    "21/11/2026,Tiền điện,-210.000,VCB002",
+  ].join("\n"));
+  const result = mapRows(source.rows, guessMapping(source.headers), {
+    currency: "VND", dayFirst: true,
+  });
+  assert.deepEqual(result.invalid, []);
+  assert.deepEqual(
+    result.valid.map(({date, description, amount, type, reference}) =>
+      ({date, description, amount, type, reference})),
+    [
+      {date:"2026-11-20",description:"Highlands Coffee",amount:60000,type:"expense",reference:"VCB001"},
+      {date:"2026-11-21",description:"Tiền điện",amount:210000,type:"expense",reference:"VCB002"},
+    ],
+  );
+  result.valid[0].amount = 65000;
+  const reloaded = validateLedger(JSON.parse(JSON.stringify({
+    ...emptyLedger(), currency: "VND", transactions: result.valid,
+  }))).transactions;
+  const repeat = readCSV([
+    "Date,Description,Amount,Ref #",
+    "2026-11-20,Highlands Coffee,-60000,VCB001",
+    "2026-11-21,Tiền điện,-210000,VCB002",
+    "2026-11-22,New purchase,-75000,VCB003",
+  ].join("\n"));
+  const mapped = mapRows(repeat.rows, guessMapping(repeat.headers), {currency:"VND"});
+  assert.deepEqual(mapped.invalid, []);
+  const overlap = deduplicate(mapped.valid, reloaded);
+  assert.equal(overlap.skipped, 2);
+  assert.deepEqual(overlap.added.map((t) => t.reference), ["VCB003"]);
+  assert.equal(reloaded[0].amount, 65000);
+});
+test("Vietnamese core aliases also locate bank headers after a statement preamble", () => {
+  for (const headers of [
+    "Ngày,Mô tả,Số tiền,Số tham chiếu",
+    "Ngay,Mo_ta,So_tien,Ref #",
+    "Ngày,Mô tả,Số tiền,Số tham chiếu".normalize("NFD"),
+  ]) {
+    const source = readCSV([
+      "SAO KÊ GIAO DỊCH", "Tài khoản,1234", headers,
+      "20/11/2026,Highlands Coffee,-60000,VCB001",
+    ].join("\n"));
+    assert.equal(source.headerRow, 3);
+    const result = mapRows(source.rows, guessMapping(source.headers), {
+      currency: "VND", dayFirst: true, headerRow: source.headerRow,
+    });
+    assert.deepEqual(result.invalid, []);
+    assert.equal(result.valid.length, 1);
+    assert.equal(result.valid[0].amount, 60000);
+    assert.equal(result.valid[0].reference, "VCB001");
+  }
+});
 test("bank reference aliases preserve identity across differently headed imports", () => {
   const statement = (header, reference = "NOV-02") => {
     const source = readCSV(

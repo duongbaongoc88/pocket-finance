@@ -155,6 +155,7 @@ function App() {
   );
   const latestUndoId = activeUndo[0]?.id;
   const downloadAnnouncement = downloadAnnouncements[0];
+  const downloadRequestNumber = useRef(0);
   const observedRaw = useRef(undefined);
   const notificationStack = useRef(null);
   const mainArea = useRef(null);
@@ -214,9 +215,8 @@ function App() {
     setUndoExpanded(false);
   }, [store.mode, page, month]);
   useEffect(() => {
-    // Present every request in both channels, including identical rapid
-    // downloads. Replacing the visible text in the click handler lets React
-    // coalesce it even though the separate speech queue still announces both.
+    // Present every request in both channels. Its visible request number makes
+    // identical messages distinguishable without relying on an animation.
     setDownloadSpeech("\u00a0");
     if (!downloadAnnouncement) return;
     const focused = document.activeElement;
@@ -699,10 +699,12 @@ function App() {
     // Anchor downloads cannot report whether the user saved or canceled.
     // Never claim completion or unlock recovery based on the request alone.
     const text = `${label} download requested. Check that the file was saved.`;
-    setDownloadAnnouncements((queue) => [
-      ...queue,
-      { id: crypto.randomUUID(), text },
-    ]);
+    const announcement = {
+      id: crypto.randomUUID(),
+      requestNumber: ++downloadRequestNumber.current,
+      text,
+    };
+    setDownloadAnnouncements((queue) => [...queue, announcement]);
   }
   function exportCSV() {
     if (!ledger.transactions.length) {
@@ -1471,7 +1473,14 @@ function App() {
               ) : (
                 <Check size={18} />
               )}
-              <span>{notice.text}</span>
+              <span>
+                {notice.kind === "download" && (
+                  <span className="download-request-number">
+                    Request {notice.requestNumber}
+                  </span>
+                )}
+                {notice.text}
+              </span>
               <button
                 aria-label="Dismiss notification"
                 onClick={() => setNotice(null)}

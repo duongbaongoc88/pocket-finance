@@ -106,7 +106,7 @@ export function parseAmount(value) {
 export function parseEntryAmount(value, currency) {
   const text = String(value ?? "").trim();
   return parseAmount(
-    currency === "VND" && /^\d{1,3}(?:\.\d{3})+$/.test(text)
+    currency === "VND" && /^-?\d{1,3}(?:\.\d{3})+$/.test(text)
       ? text.replaceAll(".", "")
       : text,
   );
@@ -119,9 +119,9 @@ export function readCSV(text, { headerRow } = {}) {
       ? lines.findIndex((line) => {
           const fields =
             Papa.parse(line, { skipEmptyLines: true }).data[0] || [];
-          return (
-            fields.some((c) => /date|ngày/i.test(c)) &&
-            fields.some((c) => /amount|debit|credit|số tiền/i.test(c))
+          const mapping = guessMapping(fields);
+          return Boolean(
+            mapping.date && (mapping.amount || mapping.debit || mapping.credit),
           );
         })
       : headerRow - 1;
@@ -186,6 +186,12 @@ export function guessMapping(headers) {
     patterns
       .map((p) => headers.find((h) => p.test(normalize(h))))
       .find(Boolean) || "";
+  const foldHeader = (h) =>
+    h.normalize("NFD")
+      .replace(/\p{M}/gu, "")
+      .toLowerCase()
+      .replace(/đ/g, "d")
+      .replace(/[^a-z0-9]/g, "");
   // Preserve existing English-column precedence and the exact source header.
   // Accent/separator folding is only for recognizing additional aliases.
   const reference =
@@ -201,29 +207,18 @@ export function guessMapping(headers) {
         /^(?:bank)?transaction(?:id|number|no)$/,
         /^(?:so|ma)(?:thamchieu(?:giaodich)?|giaodich|gd)$/,
       ],
-      (h) =>
-        h.normalize("NFD")
-          .replace(/\p{M}/gu, "")
-          .toLowerCase()
-          .replace(/đ/g, "d")
-          .replace(/[^a-z0-9]/g, ""),
+      foldHeader,
     );
   return {
-    date: match([
-      /^date$/,
-      /transaction.?date/,
-      /booking.?date/,
-      /posting.?date/,
-      /ngày/,
-    ]),
-    description: match([
-      /description/,
-      /merchant/,
-      /narration/,
-      /details/,
-      /nội dung/,
-    ]),
-    amount: match([/^amount$/, /transaction.?amount/, /số tiền/]),
+    date:
+      match([/^date$/, /transaction.?date/, /booking.?date/, /posting.?date/]) ||
+      match([/^ngay(?:giaodich|hachtoan|ghiso)?$/], foldHeader),
+    description:
+      match([/description/, /merchant/, /narration/, /details/]) ||
+      match([/^(?:mota|noidung)(?:giaodich)?$/], foldHeader),
+    amount:
+      match([/^amount$/, /transaction.?amount/]) ||
+      match([/^sotien(?:giaodich)?$/], foldHeader),
     debit: match([/^debit$/, /withdrawal/]),
     credit: match([/^credit$/, /deposit/]),
     type: match([/^type$/]),
