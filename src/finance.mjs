@@ -94,14 +94,16 @@ export function validDate(value, dayFirst = true) {
 function amountText(value) {
   return String(value ?? "")
     .trim()
+    // Copied bank/app amounts may use a typographic minus or dash.
+    .replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, "-")
     .replace(/[₫$€£\s]/g, "")
     .replace(/VND|USD|EUR|GBP/gi, "");
 }
 export function parseAmount(value) {
   let s = amountText(value);
   if (!s) return null;
-  const negative = /^\(.*\)$/.test(s);
-  s = s.replace(/[()]/g, "");
+  const negative = /^\([\d.,]+\)$/.test(s);
+  if (negative) s = s.slice(1, -1);
   if (!/^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(s)) return null;
   const number = Number(s.replaceAll(",", "")) * (negative ? -1 : 1);
   return Number.isFinite(number) && Math.abs(number) <= 1e15 ? number : null;

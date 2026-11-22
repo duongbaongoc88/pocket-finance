@@ -32,7 +32,8 @@ export default function CSVImportModal({
     [skipInvalid, setSkipInvalid] = useState(false),
     [previewPage, setPreviewPage] = useState(0);
   const file = useRef(null),
-    loadVersion = useRef(0);
+    loadVersion = useRef(0),
+    loadSettings = useRef(null);
   const fieldsReady =
     mapping.date &&
     mapping.description &&
@@ -101,6 +102,21 @@ export default function CSVImportModal({
     newHeader = headerRow,
   ) {
     if (!selected) return;
+    const nextHeader = newHeader ? Number(newHeader) : undefined;
+    const previous = loadSettings.current;
+    // Blurring Header row is not a file change. Keep the existing controls and
+    // review choices mounted when these parsing options have not changed.
+    if (
+      previous?.file === selected &&
+      previous.encoding === newEncoding &&
+      previous.headerRow === nextHeader
+    )
+      return;
+    loadSettings.current = {
+      file: selected,
+      encoding: newEncoding,
+      headerRow: nextHeader,
+    };
     file.current = selected;
     const version = ++loadVersion.current;
     setError("");
@@ -116,7 +132,7 @@ export default function CSVImportModal({
       const decoded = decodeCSV(await selected.arrayBuffer(), newEncoding),
         parsed = readCSV(
           decoded.text,
-          newHeader ? { headerRow: Number(newHeader) } : {},
+          nextHeader === undefined ? {} : { headerRow: nextHeader },
         );
       if (version !== loadVersion.current) return;
       setSource({ ...parsed, name: selected.name, encoding: decoded.encoding });
@@ -201,6 +217,8 @@ export default function CSVImportModal({
             <button
               className="text-button"
               onClick={() => {
+                ++loadVersion.current;
+                loadSettings.current = null;
                 setSource(null);
                 file.current = null;
                 setConfirmed(false);

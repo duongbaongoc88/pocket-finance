@@ -43,6 +43,39 @@ test("VND currency decorations and accounting signs preserve grouped expense amo
   assert.equal(parseEntryAmount("(1.200.000 VND)", "VND"), -1200000);
   assert.equal(parseEntryAmount("1.200.000 ₫", "VND"), 1200000);
 });
+test("copied Unicode minus signs preserve amounts and CSV duplicate identity", () => {
+  const signs = ["−", "‐", "‑", "‒", "–", "—", "―", "﹣", "－"];
+  const original = readCSV("Date,Description,Amount,Reference\n2026-11-16,Coffee,-60000,UNICODE-01");
+  const existing = mapRows(original.rows, guessMapping(original.headers), { currency: "VND" }).valid;
+  for (const sign of signs) {
+    for (const amount of [`${sign}60.000`, `${sign}60.000 ₫`, `${sign}₫60,000`, `60.000${sign}`]) {
+      assert.equal(parseEntryAmount(amount, "VND"), -60000, amount);
+      const source = readCSV(`Date,Description,Amount,Reference\n2026-11-16,Coffee,"${amount}",UNICODE-01`);
+      const result = mapRows(source.rows, guessMapping(source.headers), { currency: "VND" });
+      assert.deepEqual(result.invalid, [], amount);
+      assert.equal(result.valid[0].amount, 60000, amount);
+      assert.equal(result.valid[0].type, "expense", amount);
+      assert.equal(deduplicate(result.valid, existing).skipped, 1, amount);
+    }
+    for (const currency of ["USD", "EUR", "GBP"]) {
+      assert.equal(parseEntryAmount(`${sign}60,000.25`, currency), -60000.25);
+      assert.equal(parseEntryAmount(`${sign}60.000`, currency), null);
+    }
+    for (const value of [`${sign}${sign}60000`, `-${sign}60000`, `${sign}60000${sign}`, `60${sign}000`, `(${sign}60000)`]) {
+      for (const currency of ["VND", "USD", "EUR", "GBP"]) {
+        assert.equal(parseEntryAmount(value, currency), null, `${currency}: ${value}`);
+      }
+    }
+  }
+});
+test("accounting parentheses require a balanced pair around an unsigned amount", () => {
+  for (const currency of ["VND", "USD", "EUR", "GBP"]) {
+    assert.equal(parseEntryAmount("(60,000)", currency), -60000);
+    for (const value of ["(-60000)", "(60000", "60000)", "((60000))", "(60000)-"]) {
+      assert.equal(parseEntryAmount(value, currency), null, `${currency}: ${value}`);
+    }
+  }
+});
 test("VND grouping rejects malformed signs and separators without changing other currencies", () => {
   for (const value of [
     "(60.000", "60.000)", "(-60.000)", "(60.000)-", "-60.000-",
