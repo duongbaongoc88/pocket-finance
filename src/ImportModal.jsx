@@ -257,16 +257,18 @@ export default function CSVImportModal({
           onChange={(e) => {
             const selected = e.target.files[0];
             if (!selected) return;
+            // Honor a row entered before the first file. Only replacements
+            // redetect, including after an unsuccessful or unfinished load.
+            const selectedHeader = file.current ? "" : headerRow;
             fileFocus.current = {
               origin: source ? changeButton.current : e.currentTarget,
               target: "review",
             };
             loadSettings.current = null;
-            // Header overrides belong to the chosen statement, not its
-            // replacement. Reset only after Open; Cancel keeps the review.
-            setHeaderRow("");
+            // Cancel never reaches this handler and keeps the whole review.
+            setHeaderRow(selectedHeader);
             setDateOrder("");
-            load(selected, encoding, "");
+            load(selected, encoding, selectedHeader);
           }}
         />
       </label>

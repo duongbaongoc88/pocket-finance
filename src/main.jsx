@@ -2190,15 +2190,20 @@ function Donut({ spending, total, fmt }) {
           );
         })}
       </svg>
+      {/* The SVG names the total; only the category count adds new text. */}
       <div className="donut-center">
-        <span>Total expenses</span>
-        {fmt(total).length <= 12 && <strong>{fmt(total)}</strong>}
+        <span aria-hidden="true">Total expenses</span>
+        {fmt(total).length <= 12 && (
+          <strong aria-hidden="true">{fmt(total)}</strong>
+        )}
         <small>
           {spending.length} {spending.length === 1 ? "category" : "categories"}
         </small>
       </div>
       {fmt(total).length > 12 && (
-        <strong className="donut-exact-total money-amount">{fmt(total)}</strong>
+        <strong aria-hidden="true" className="donut-exact-total money-amount">
+          {fmt(total)}
+        </strong>
       )}
     </div>
   );
