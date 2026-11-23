@@ -1377,6 +1377,10 @@ textarea {
   margin: 0;
   min-width: 0;
 }
+.transaction-fields input[inputmode="decimal"]:focus {
+  /* Keep the complete Amount focus ring visible at short dialog edges. */
+  outline-offset: -2px;
+}
 .form-grid > .field {
   margin: 0;
 }

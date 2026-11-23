@@ -179,12 +179,14 @@ function App({ initialSnapshot }) {
   const undoPending = useRef(false);
   const deletePending = useRef(new Set());
   const deleteTapGuard = useRef(null);
+  const returnedActivation = useRef(null);
   const storeRef = useRef(store);
   const undoActionsRef = useRef(undoActions);
   const modalFocus = useRef(null),
     modalGeneration = useRef(0);
   function setModal(next) {
     if (next) {
+      returnedActivation.current = null;
       if (!document.activeElement?.closest("dialog"))
         modalFocus.current = document.activeElement;
       setNotice(null);
@@ -682,6 +684,12 @@ function App({ initialSnapshot }) {
       // owns this success feedback until it closes or the next submit begins.
       if (another) setNotice(null);
       else {
+        // Coalesce a rapid second Enter on the control receiving focus back.
+        // Other controls, navigation and pointer activation stay available.
+        returnedActivation.current = {
+          target: modalFocus.current,
+          until: performance.now() + 350,
+        };
         notify(feedback);
         setModal(null);
       }
@@ -859,7 +867,26 @@ function App({ initialSnapshot }) {
   };
   return (
     <DialogFocus.Provider value={{ focus: modalFocus, notice }}>
-      <div className="app-shell" onClickCapture={guardDeleteRepeat}>
+      <div
+        className="app-shell"
+        onClickCapture={guardDeleteRepeat}
+        onKeyDownCapture={(event) => {
+          if (event.key !== "Enter") {
+            returnedActivation.current = null;
+            return;
+          }
+          if (event.nativeEvent.isComposing ||
+              event.target.closest("textarea,[contenteditable='true']")) return;
+          // Held Enter cannot follow restored focus into a fresh form. A
+          // distinct rapid second press also belongs to the completed action.
+          const returned = returnedActivation.current;
+          if (event.repeat || (!modal && returned?.target === event.target &&
+              performance.now() < returned.until)) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
+      >
         <aside className="sidebar">
           <a
             className="brand"
@@ -2817,6 +2844,8 @@ function TransactionModal({
                 className="secondary"
                 aria-describedby="draft-currency-warning"
                 onClick={() => {
+                  // Move focus before removing the confirmation control.
+                  amountInput.current?.focus();
                   setAmountCurrency(currency);
                   setError((current) => ({ ...current, amount: undefined }));
                 }}
