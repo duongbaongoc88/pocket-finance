@@ -14,6 +14,8 @@ import {
   appendConfirmedImport,
   restoreDeletedTransaction,
   removeReviewedTransaction,
+  appendNewTransaction,
+  replaceReviewedTransaction,
   undoImport,
 } from "./ledger-actions.mjs";
 
@@ -33,10 +35,67 @@ const ledger = (transactions) => ({
   transactions,
 });
 
+test("new Add appends once to the canonical ledger without reviving cached records or budgets", () => {
+  const incoming = transaction("incoming"),
+    current = { ...ledger([transaction("restored")]),
+      budgets: { "2026-11": { Other: 42 } } },
+    before = structuredClone(current);
+  const saved = appendNewTransaction(current, incoming, "USD");
+  assert.deepEqual(saved, { ...before, transactions: [...before.transactions, incoming] });
+  assert.deepEqual(current, before);
+  assert.throws(() => appendNewTransaction(saved, incoming, "USD"), /already added/);
+  assert.equal(saved.transactions.length, 2);
+});
+
+test("new Add does not silently reinterpret an amount under a different canonical currency", () => {
+  const current = ledger([]), before = structuredClone(current);
+  assert.throws(() => appendNewTransaction(current, transaction("incoming"), "VND"),
+    /currency changed to USD.*Review the amount/);
+  assert.deepEqual(current, before);
+});
+
+test("new Add checks category availability and type against the current ledger", () => {
+  for (const current of [
+    { ...ledger([]), categories: ["Other"] },
+    { ...ledger([]), categoryTypes: { "Food & drinks": "income" } },
+  ]) {
+    const before = structuredClone(current);
+    assert.throws(() => appendNewTransaction(current, transaction("incoming"), "USD"),
+      /category is no longer available/);
+    assert.deepEqual(current, before);
+  }
+});
+
+test("new Add still permits distinct identical purchases", () => {
+  const original = transaction("first", ""), incoming = { ...original, id: "second" };
+  assert.deepEqual(appendNewTransaction(ledger([original]), incoming, "USD").transactions,
+    [original, incoming]);
+});
+
 test("stale Delete reports an absent transaction without changing the replacement ledger", () => {
   const current = ledger([transaction("restored")]), before = structuredClone(current);
   assert.throws(() => removeReviewedTransaction(current, transaction("gone")),
     /no longer exists.*Nothing was deleted/);
+  assert.deepEqual(current, before);
+});
+
+test("stale Save rejects missing or changed reviewed rows without overwriting restored values", () => {
+  const reviewed = transaction("reviewed"), draft = { ...reviewed, note: "Unsaved draft" };
+  for (const transactions of [[], [{ ...reviewed, amount: 11 }]]) {
+    const current = ledger(transactions), before = structuredClone(current);
+    assert.throws(() => replaceReviewedTransaction(current, reviewed, draft),
+      /changed or was deleted.*Reopen it before saving/);
+    assert.deepEqual(current, before);
+  }
+});
+
+test("reviewed Save changes only its row and preserves unrelated canonical additions and budgets", () => {
+  const reviewed = transaction("reviewed"), draft = { ...reviewed, note: "New note" },
+    current = { ...ledger([reviewed, transaction("added-elsewhere")]),
+      budgets: { "2026-11": { Other: 125 } } },
+    before = structuredClone(current);
+  assert.deepEqual(replaceReviewedTransaction(current, reviewed, draft),
+    { ...before, transactions: [draft, before.transactions[1]] });
   assert.deepEqual(current, before);
 });
 

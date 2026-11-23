@@ -2,6 +2,7 @@ import {
   categoryList,
   duplicateKeys,
   sameImportedTransaction,
+  categoriesForType,
 } from "./finance.mjs";
 
 // Run against the latest ledger while holding the shared storage lock.
@@ -44,6 +45,24 @@ const contents = (t) =>
     t.reference || "",
   ]);
 
+// A new row may cross a restore/reset boundary, but must only append to the
+// canonical ledger. Never merge a cached ledger or reinterpret its currency.
+export function appendNewTransaction(ledger, transaction, enteredCurrency) {
+  if (enteredCurrency !== ledger.currency)
+    throw new Error(
+      `The ledger currency changed to ${ledger.currency} in another tab. Review the amount before saving; your draft is kept.`,
+    );
+  if (!categoriesForType(ledger, transaction.type).includes(transaction.category))
+    throw new Error(
+      "This category is no longer available. Choose a current category; your draft is kept.",
+    );
+  if (ledger.transactions.some((t) => t.id === transaction.id))
+    throw new Error(
+      "This transaction was already added. Close this form to review the current ledger; nothing was changed.",
+    );
+  return { ...ledger, transactions: [...ledger.transactions, transaction] };
+}
+
 export function removeReviewedTransaction(ledger, reviewed) {
   const current = ledger.transactions.find((t) => t.id === reviewed.id);
   if (!current)
@@ -57,6 +76,18 @@ export function removeReviewedTransaction(ledger, reviewed) {
   return {
     ...ledger,
     transactions: ledger.transactions.filter((t) => t.id !== reviewed.id),
+  };
+}
+
+export function replaceReviewedTransaction(ledger, reviewed, replacement) {
+  const current = ledger.transactions.find((t) => t.id === reviewed.id);
+  if (!current || JSON.stringify(current) !== JSON.stringify(reviewed))
+    throw new Error(
+      "This transaction changed or was deleted in another tab. Reopen it before saving.",
+    );
+  return {
+    ...ledger,
+    transactions: ledger.transactions.map((t) => t.id === reviewed.id ? replacement : t),
   };
 }
 

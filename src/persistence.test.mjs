@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { IDBFactory } from "fake-indexeddb";
 import { createLedgerStorage, FORMAT } from "./persistence.mjs";
 import { emptyLedger, categoryList } from "./finance.mjs";
-import { STORAGE, readState, mergeState, resetLedgerEpochs, ledgerEpoch } from "./storage.mjs";
-import { appendConfirmedImport, removeReviewedTransaction } from "./ledger-actions.mjs";
+import { STORAGE, readState, mergeState, resetLedgerEpochs, ledgerEpoch, assertLedgerEpoch } from "./storage.mjs";
+import { appendConfirmedImport, removeReviewedTransaction, appendNewTransaction, replaceReviewedTransaction } from "./ledger-actions.mjs";
 
 const row = (id) => ({ id, date: "2026-11-21", type: "expense", amount: 125,
   description: id, category: "Other", note: "" });
@@ -220,4 +220,101 @@ test("notification failure after commit never loses or misreports the saved tran
   });
   assert.deepEqual(await f.a.read(), saved);
   assert.equal(readState(saved.raw).personal.transactions.length, 2);
+});
+
+test("first Add queued after restore/reset appends to canonical data without a stale cache refresh", async () => {
+  for (const mode of ["personal", "demo"]) for (const cleared of [false, true]) {
+    const f = setup(), opened = readState((await f.a.initialize()).raw),
+      openedEpoch = ledgerEpoch(opened, mode), incoming = row("fresh-add");
+    const restore = f.b.mutate((snapshot) => {
+      const latest = readState(snapshot.raw);
+      const target = { ...completeLedger(),
+        transactions: cleared ? [] : [row("restored")],
+        budgets: cleared ? {} : { "2026-11": { Other: 875 } } };
+      return JSON.stringify(mergeState(latest, { ...latest, [mode]: target }, latest,
+        { replaceMode: mode }));
+    });
+    // No notification/read synchronizes opened: this is a resumed tab's first
+    // submit, not the retry which used to succeed after a rejected merge.
+    const adding = f.a.mutate((snapshot) => {
+      const latest = readState(snapshot.raw);
+      return JSON.stringify(mergeState(latest, { ...latest, mode,
+        [mode]: appendNewTransaction(latest[mode], incoming, opened[mode].currency) }, latest));
+    });
+    const restoredSnapshot = await restore, savedSnapshot = await adding,
+      restored = readState(restoredSnapshot.raw), saved = readState(savedSnapshot.raw),
+      otherMode = mode === "personal" ? "demo" : "personal";
+    assert.deepEqual(saved[mode], { ...restored[mode],
+      transactions: [...restored[mode].transactions, incoming] });
+    assert.deepEqual(saved[otherMode], restored[otherMode]);
+    assert.deepEqual(saved.categoryMoves, restored.categoryMoves);
+    assert.deepEqual(savedSnapshot.reviewVersions, restoredSnapshot.reviewVersions);
+    assert.equal(ledgerEpoch(saved, mode), ledgerEpoch(restored, mode));
+    assert.notEqual(ledgerEpoch(saved, mode), openedEpoch, "restored-ledger notice baseline");
+    assert.equal(savedSnapshot.revision, restoredSnapshot.revision + 1);
+    await assert.rejects(f.a.mutate((snapshot) => {
+      const latest = readState(snapshot.raw);
+      latest[mode] = appendNewTransaction(latest[mode], incoming, opened[mode].currency);
+      return JSON.stringify(latest);
+    }), /already added/);
+    assert.deepEqual(await f.b.read(), savedSnapshot);
+  }
+});
+
+test("Delete queued after same-id restore rejects the changed row without touching the restored snapshot", async () => {
+  const f = setup(), reviewed = readState((await f.a.initialize()).raw).personal.transactions[0];
+  const restore = f.b.mutate((snapshot) => {
+    const latest = readState(snapshot.raw);
+    return JSON.stringify(mergeState(latest, { ...latest, personal: { ...latest.personal,
+      transactions: [{ ...reviewed, note: "Original backup note" }] } }, latest,
+      { replaceMode: "personal" }));
+  });
+  const deletion = f.a.mutate((snapshot) => {
+    const latest = readState(snapshot.raw);
+    latest.personal = removeReviewedTransaction(latest.personal, reviewed);
+    return JSON.stringify(latest);
+  });
+  const rejection = assert.rejects(deletion, /changed in another tab.*Reopen it before deleting/),
+    restored = await restore;
+  await rejection;
+  assert.deepEqual(await f.a.read(), restored);
+});
+
+test("Save queued after same-id restore rejects the reviewed row without touching restored data", async () => {
+  const f = setup(), opened = readState((await f.a.initialize()).raw),
+    reviewed = opened.personal.transactions[0], draft = { ...reviewed, amount: 22000 };
+  const restore = f.b.mutate((snapshot) => {
+    const latest = readState(snapshot.raw);
+    return JSON.stringify(mergeState(latest, { ...latest, personal: { ...latest.personal,
+      transactions: [{ ...reviewed, amount: 11000 }] } }, latest,
+      { replaceMode: "personal" }));
+  });
+  const saving = f.a.mutate((snapshot) => {
+    const latest = readState(snapshot.raw);
+    const next = replaceReviewedTransaction(latest.personal, reviewed, draft);
+    assertLedgerEpoch(latest, "personal", ledgerEpoch(opened, "personal"));
+    return JSON.stringify(mergeState(latest, { ...latest, personal: next }, latest));
+  });
+  const rejection = assert.rejects(saving, /changed or was deleted.*Reopen it before saving/),
+    restored = await restore;
+  await rejection;
+  assert.deepEqual(await f.a.read(), restored);
+});
+
+test("a frozen Edit cannot cross an identical restore even when the reviewed row still matches", async () => {
+  const f = setup(), opened = readState((await f.a.initialize()).raw),
+    reviewed = opened.personal.transactions[0];
+  const restore = f.b.mutate((snapshot) => {
+    const latest = readState(snapshot.raw);
+    return JSON.stringify(mergeState(latest, latest, latest, { replaceMode: "personal" }));
+  });
+  const saving = f.a.mutate((snapshot) => {
+    const latest = readState(snapshot.raw);
+    const next = replaceReviewedTransaction(latest.personal, reviewed, { ...reviewed, note: "Old draft" });
+    assertLedgerEpoch(latest, "personal", ledgerEpoch(opened, "personal"));
+    return JSON.stringify(mergeState(latest, { ...latest, personal: next }, latest));
+  });
+  const rejection = assert.rejects(saving, /old action is no longer available/), restored = await restore;
+  await rejection;
+  assert.deepEqual(await f.a.read(), restored);
 });

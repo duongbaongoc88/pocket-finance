@@ -85,6 +85,8 @@ import {
 import {
   restoreDeletedTransaction,
   removeReviewedTransaction,
+  appendNewTransaction,
+  replaceReviewedTransaction,
   appendConfirmedImport,
   undoImport,
 } from "./ledger-actions.mjs";
@@ -633,40 +635,43 @@ function App({ initialSnapshot }) {
     // Legacy imported rows acquire their pre-edit identity before fields change.
     if (original && (original.reference || original.importSource))
       t = withImportSource(t, original);
-    if (!categoriesForType(ledger, t.type).includes(t.category)) {
-      notify(
-        "This category is no longer available. Choose a current category; your draft is kept.",
-        true,
-      );
+    const mode = store.mode,
+      editing = Boolean(original);
+    let staleReview = false;
+    const saved = await persist(store, {
+      mutateLatest: (latest) => {
+        const target = latest[mode];
+        let next;
+        if (editing) {
+          try {
+            next = replaceReviewedTransaction(target, original, t);
+            assertLedgerEpoch(latest, mode, openedEpoch ?? ledgerEpoch(store, mode));
+          } catch (error) {
+            staleReview = true;
+            throw error;
+          }
+          if (!categoriesForType(target, t.type).includes(t.category))
+            throw new Error(
+              "This category is no longer available. Choose a current category; your draft is kept.",
+            );
+        } else {
+          // An unopened storage notification (e.g. a just-resumed tab)
+          // must not turn a new Add into a rejected stale-ledger merge.
+          next = appendNewTransaction(target, t, ledger.currency);
+        }
+        return { ...latest, mode, [mode]: next };
+      },
+    });
+    if (staleReview) {
+      setModal(null);
       return false;
     }
-    if (
-      original &&
-      JSON.stringify(ledger.transactions.find((x) => x.id === t.id)) !==
-        JSON.stringify(original)
-    ) {
-      notify(
-        "This transaction changed or was deleted in another tab. Reopen it before saving.",
-        true,
-      );
-      return;
-    }
-    const exists = ledger.transactions.some((x) => x.id === t.id);
-    const saved = await update(
-      {
-        ...ledger,
-        transactions: exists
-          ? ledger.transactions.map((x) => (x.id === t.id ? t : x))
-          : [...ledger.transactions, t],
-      },
-      null,
-    );
     if (saved) {
-      const epoch = ledgerEpoch(saved, store.mode),
-        replaced = !exists && openedEpoch !== undefined && openedEpoch !== epoch,
+      const epoch = ledgerEpoch(saved, mode),
+        replaced = !editing && openedEpoch !== undefined && openedEpoch !== epoch,
         message = replaced
           ? "The ledger was restored or reset in another tab. Transaction added to the current ledger"
-          : exists ? "Transaction updated" : "Transaction added";
+          : editing ? "Transaction updated" : "Transaction added";
       notify(`${message} · ${new Date(t.date + "T12:00:00").toLocaleDateString("en-US", { month: "long", year: "numeric" })}`);
       setMonth(t.date.slice(0, 7));
       if (!another) setModal(null);
@@ -688,23 +693,29 @@ function App({ initialSnapshot }) {
   async function removeTransactionOnce(id, original, point) {
     const mode = store.mode,
       reviewed = original || ledger.transactions.find((t) => t.id === id) || { id };
-    let deleted, originalIds, missing = false;
+    let deleted, originalIds, staleReview = false;
     const saved = await persist(store, {
       mutateLatest: (latest) => {
         const target = latest[mode];
         deleted = target.transactions.find((t) => t.id === id);
-        missing = !deleted;
         // Check the reviewed row inside the atomic write, even if this tab
         // has not received the other tab's restore/delete notification yet.
-        const next = removeReviewedTransaction(target, reviewed);
-        assertLedgerEpoch(latest, mode, ledgerEpoch(store, mode));
+        let next;
+        try {
+          next = removeReviewedTransaction(target, reviewed);
+          assertLedgerEpoch(latest, mode, ledgerEpoch(store, mode));
+        } catch (error) {
+          staleReview = true;
+          throw error;
+        }
         originalIds = new Set(target.transactions.map((t) => t.id));
         return { ...latest, mode: store.mode, [mode]: next };
       },
     });
-    if (missing) {
-      // persist already announced the rejection. An absent row cannot be
-      // edited or deleted here; close it without creating a spurious Undo.
+    if (staleReview) {
+      // persist already announced the rejection. Do not leave an obsolete
+      // row open after a missing/changed-row or replaced-ledger rejection.
+      // Ordinary storage failures keep the editor available for retry.
       setModal(null);
       return false;
     }
@@ -2406,14 +2417,24 @@ function Modal({ title, children, onClose, wide = false, dirty = false, onFocus,
       d.close();
       setTimeout(() => {
         if (document.querySelector("dialog[open]")) return;
-        const target = context?.focus.current || opener;
-        if (target?.isConnected) target.focus();
-        else
-          document
-            .querySelector(
-              ".heading-actions button,.nav-item.active,.mobile-nav .active",
-            )
-            ?.focus();
+        const candidates = [
+          context?.focus.current,
+          opener,
+          ...document.querySelectorAll(
+            ".heading-actions button,.nav-item.active,.mobile-nav .active",
+          ),
+        ];
+        // A removed row needs a fallback. At phone widths the first active
+        // navigation button is in the hidden desktop sidebar, so connected
+        // alone does not mean focusable. Also handle a hidden/replaced opener.
+        for (const target of candidates) {
+          if (!(target instanceof HTMLElement) || !target.isConnected ||
+              target.matches(":disabled") || target.closest("[hidden], [inert]") ||
+              !target.getClientRects().length ||
+              getComputedStyle(target).visibility !== "visible") continue;
+          target.focus();
+          if (document.activeElement === target) break;
+        }
       }, 0);
     };
   }, []);
