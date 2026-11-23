@@ -632,7 +632,7 @@ function App({ initialSnapshot }) {
     d.setMonth(d.getMonth() + n);
     setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
   }
-  async function saveTransaction(t, original, { another = false, openedEpoch } = {}) {
+  async function saveTransaction(t, original, { another = false, openedEpoch, enteredCurrency } = {}) {
     // Legacy imported rows acquire their pre-edit identity before fields change.
     if (original && (original.reference || original.importSource))
       t = withImportSource(t, original);
@@ -653,7 +653,7 @@ function App({ initialSnapshot }) {
           // Save and Delete use the same canonical row-level review. A restore
           // alone must not discard a draft when its original row is unchanged.
           // Non-row failures retain the editor and its draft for review/retry.
-          assertTransactionCurrency(target, ledger.currency);
+          assertTransactionCurrency(target, enteredCurrency);
           if (!categoriesForType(target, t.type).includes(t.category))
             throw new Error(
               "This category is no longer available. Choose a current category; your draft is kept.",
@@ -661,7 +661,7 @@ function App({ initialSnapshot }) {
         } else {
           // An unopened storage notification (e.g. a just-resumed tab)
           // must not turn a new Add into a rejected stale-ledger merge.
-          next = appendNewTransaction(target, t, ledger.currency);
+          next = appendNewTransaction(target, t, enteredCurrency);
         }
         return { ...latest, mode, [mode]: next };
       },
@@ -2384,7 +2384,7 @@ function dialogControls(dialog) {
       getComputedStyle(control).visibility === "visible",
   );
 }
-function Modal({ title, children, onClose, wide = false, dirty = false, onFocus, announcement }) {
+function Modal({ title, children, onClose, wide = false, dirty = false, busy = false, onFocus, announcement, initialFocus }) {
   const ref = useRef();
   const context = React.useContext(DialogFocus);
   const focusTarget = context?.focus.current,
@@ -2393,6 +2393,7 @@ function Modal({ title, children, onClose, wide = false, dirty = false, onFocus,
   const [discard, setDiscard] = useState(false);
   const discardOrigin = useRef(null);
   const requestClose = () => {
+    if (busy) return;
     if (!dirty) return onClose();
     if (!discard) {
       const node = document.activeElement;
@@ -2425,6 +2426,7 @@ function Modal({ title, children, onClose, wide = false, dirty = false, onFocus,
     const d = ref.current;
     const opener = focusTarget || document.activeElement;
     d.showModal();
+    initialFocus?.current?.focus();
     return () => {
       d.close();
       setTimeout(() => {
@@ -2520,6 +2522,7 @@ function Modal({ title, children, onClose, wide = false, dirty = false, onFocus,
           type="button"
           className="icon-button"
           aria-label="Close dialog"
+          aria-disabled={busy}
           onClick={requestClose}
         >
           <X aria-hidden="true" size={20} />
@@ -2585,13 +2588,23 @@ function TransactionModal({
         note: "",
       },
     ),
+    [amountCurrency, setAmountCurrency] = useState(currency),
     [error, setError] = useState({}),
+    [saving, setSaving] = useState(false),
     [saveNotice, setSaveNotice] = useState(null);
   const original = useRef(transaction),
     initial = useRef(form),
+    submission = useRef({ pending: false, completed: null }),
+    amountInput = useRef(null),
     draftEpoch = useRef(epoch),
     remembered = useRef({ [form.type]: form.category });
   const dirty = JSON.stringify(form) !== JSON.stringify(initial.current);
+  // A currency notification must not relabel/reinterpret a populated draft.
+  // Clearing the amount starts a new entry; otherwise confirmation is explicit.
+  useLayoutEffect(() => {
+    if (form.amount === "") setAmountCurrency(currency);
+  }, [currency, form.amount]);
+  const currencyChanged = amountCurrency !== currency;
   const categoryAvailable = categoryOptions[form.type].includes(form.category);
   const defaultForType = (type) =>
     categoryOptions[type].includes(remembered.current[type])
@@ -2609,20 +2622,28 @@ function TransactionModal({
     if (key === "amount")
       setError((current) => ({ ...current, amount: undefined }));
   };
-  const signedAmount = parseEntryAmount(form.amount, currency);
+  const signedAmount = parseEntryAmount(form.amount, amountCurrency);
   const amount =
     form.type === "expense" && signedAmount !== null
       ? Math.abs(signedAmount)
       : signedAmount;
   async function submit(e) {
     e.preventDefault();
+    // Claim synchronously; two activations can arrive before React renders
+    // disabled controls. A committed draft also stays consumed after await.
+    // After repeat-add focuses Amount, another Enter must not validate the
+    // untouched blank draft or erase the success. Input starts the next draft.
+    if (submission.current.pending || submission.current.completed === form.id ||
+        (submission.current.completed && !dirty)) return;
     setSaveNotice(null);
     const errors = {};
-    if (
+    if (currencyChanged)
+      errors.amount = `The ledger currency changed to ${currency}. Review and confirm the amount below; your draft is kept.`;
+    else if (
       form.type === "expense" &&
       hasLeadingPlus(form.amount) &&
       signedAmount > 0 &&
-      (currency !== "VND" || Number.isInteger(signedAmount))
+      (amountCurrency !== "VND" || Number.isInteger(signedAmount))
     )
       errors.amount =
         "A plus sign means income. Switch to Income, or remove the plus sign for an expense.";
@@ -2630,18 +2651,18 @@ function TransactionModal({
       errors.amount =
         "Negative amounts are expenses. Switch to Expense, or enter a positive income amount.";
     else if (
-      currency !== "VND" &&
+      amountCurrency !== "VND" &&
       signedAmount === null &&
       usesDotThousands(form.amount)
     )
-      errors.amount = amountFormatError(currency);
+      errors.amount = amountFormatError(amountCurrency);
     else if (!Number.isFinite(amount) || amount <= 0 || amount > 1e15)
       errors.amount =
         "Enter an amount greater than zero, up to 1,000,000,000,000,000.";
-    else if (currency === "VND" && !Number.isInteger(amount))
+    else if (amountCurrency === "VND" && !Number.isInteger(amount))
       errors.amount = "Use whole đồng amounts (no decimals).";
     else if (
-      currency !== "VND" &&
+      amountCurrency !== "VND" &&
       Math.abs(amount * 100 - Math.round(amount * 100)) > 0.00001
     )
       errors.amount = "Use no more than two decimal places.";
@@ -2660,44 +2681,50 @@ function TransactionModal({
       return;
     }
     const another = e.nativeEvent.submitter?.value === "another";
-    const saved = await onSave(
-      {
-        ...form,
-        amount,
-        description: form.description.trim(),
-        note: form.note.trim(),
-      },
-      original.current,
-      { another, openedEpoch: draftEpoch.current },
-    );
-    if (saved && another) {
-      // Save-and-add-another begins a fresh draft in the committed ledger,
-      // not the ledger in which the previous draft was originally opened.
-      draftEpoch.current = saved.epoch;
-      const next = {
-        ...form,
-        id: crypto.randomUUID(),
-        amount: "",
-        description: "",
-        note: "",
-      };
-      initial.current = next;
-      setForm(next);
-      setSaveNotice({ id: crypto.randomUUID(), text: saved.message, polite: true });
-      setTimeout(() => {
-        const input = document.querySelector("dialog input");
-        input?.focus({ preventScroll: true });
-        // The inline confirmation follows Amount. Align both in view without
-        // an overlay that can cover the focused input after a phone resize.
-        input?.closest(".field")?.scrollIntoView({ block: "start", behavior: "instant" });
-      }, 0);
+    submission.current.pending = true;
+    setSaving(true);
+    try {
+      const saved = await onSave(
+        {
+          ...form,
+          amount,
+          description: form.description.trim(),
+          note: form.note.trim(),
+        },
+        original.current,
+        { another, openedEpoch: draftEpoch.current, enteredCurrency: amountCurrency },
+      );
+      if (saved) submission.current.completed = form.id;
+      if (saved && another) {
+        // Save-and-add-another begins a fresh draft in the committed ledger,
+        // not the ledger in which the previous draft was originally opened.
+        draftEpoch.current = saved.epoch;
+        const next = {
+          ...form,
+          id: crypto.randomUUID(),
+          amount: "",
+          description: "",
+          note: "",
+        };
+        initial.current = next;
+        setForm(next);
+        setSaveNotice({ id: crypto.randomUUID(), text: saved.message, polite: true });
+      }
+    } finally {
+      submission.current.pending = false;
+      setSaving(false);
     }
   }
   return (
     <Modal
+      // A new draft needs a fresh native scroll viewport; pending scrolling
+      // from the consumed form must not move its newly focused Amount.
+      key={form.id}
+      initialFocus={amountInput}
       title={transaction ? "Transaction details" : "A new little detail"}
       onClose={onClose}
       dirty={dirty}
+      busy={saving}
       announcement={saveNotice}
     >
       <p className="modal-description">
@@ -2705,183 +2732,214 @@ function TransactionModal({
           ? "Keep your ledger up to date."
           : "Big or small, it all adds up."}
       </p>
-      <form onSubmit={submit} noValidate>
-        <div className="type-toggle">
-          {["expense", "income"].map((type) => (
-            <button
-              key={type}
-              type="button"
-              className={form.type === type ? "selected" : ""}
-              aria-pressed={form.type === type}
-              onClick={() => {
-                setForm({
-                  ...form,
-                  type,
-                  category:
-                    ((remembered.current[form.type] = form.category),
-                    defaultForType(type)),
-                });
-                setError((current) => ({ ...current, amount: undefined }));
-              }}
-            >
-              {type === "income" ? (
-                <ArrowDownLeft aria-hidden="true" size={17} />
-              ) : (
-                <ArrowUpRight aria-hidden="true" size={17} />
-              )}{" "}
-              {type === "income" ? "Income" : "Expense"}
-            </button>
-          ))}
-        </div>
-        <label className="field">
-          Amount ({currency})
-          <input
-            autoFocus
-            type="text"
-            inputMode="decimal"
-            min={currency === "VND" ? "1" : "0.01"}
-            max="1000000000000000"
-            step={currency === "VND" ? "1" : "0.01"}
-            placeholder="0"
-            required
-            value={form.amount}
-            aria-invalid={!!error.amount}
-            aria-describedby={error.amount ? "amount-error" : undefined}
-            onChange={(e) => change("amount", e.target.value)}
-          />
-          {error.amount && (
-            <span id="amount-error" className="error-text">
-              {error.amount}
-            </span>
-          )}
-          <span className="helper">
-            {currency === "VND"
-              ? "Whole đồng; 1,500,000 or 1.500.000 both work."
-              : "Use a dot for decimals, e.g. 1,234.56."}
-            {form.type === "expense"
-              ? " Enter the amount with or without a minus sign."
-              : " Enter a positive income amount; a leading + is optional."}
-            {!(form.type === "expense" && hasLeadingPlus(form.amount)) &&
-            amount > 0 &&
-            (currency !== "VND" || Number.isInteger(amount))
-              ? ` ${money(amount, currency)}`
-              : ""}
-          </span>
-        </label>
-        {saveNotice && (
-          <p className="alert transaction-save-feedback">{saveNotice.text}</p>
-        )}
-        <label className="field">
-          Description
-          <input
-            placeholder={
-              form.type === "income"
-                ? "e.g. Monthly salary"
-                : "e.g. Coffee with a friend"
-            }
-            required
-            maxLength="120"
-            value={form.description}
-            aria-invalid={!!error.description}
-            aria-describedby={
-              error.description ? "description-error" : undefined
-            }
-            onChange={(e) => change("description", e.target.value)}
-          />
-          {error.description && (
-            <span id="description-error" className="error-text">
-              {error.description}
-            </span>
-          )}
-        </label>
-        <div className="form-grid">
+      <form
+        onSubmit={submit}
+        aria-busy={saving}
+        onClickCapture={(event) => {
+          // A native double-click may finish after the first save has already
+          // reset the form. Do not validate that new blank draft as click two.
+          if (event.detail > 1 && event.target.closest('button[type="submit"]'))
+            event.preventDefault();
+        }}
+        noValidate
+      >
+        <fieldset className="transaction-fields" disabled={saving}>
+          <div className="type-toggle">
+            {["expense", "income"].map((type) => (
+              <button
+                key={type}
+                type="button"
+                className={form.type === type ? "selected" : ""}
+                aria-pressed={form.type === type}
+                onClick={() => {
+                  setForm({
+                    ...form,
+                    type,
+                    category:
+                      ((remembered.current[form.type] = form.category),
+                      defaultForType(type)),
+                  });
+                  setError((current) => ({ ...current, amount: undefined }));
+                }}
+              >
+                {type === "income" ? (
+                  <ArrowDownLeft aria-hidden="true" size={17} />
+                ) : (
+                  <ArrowUpRight aria-hidden="true" size={17} />
+                )}{" "}
+                {type === "income" ? "Income" : "Expense"}
+              </button>
+            ))}
+          </div>
           <label className="field">
-            Category
-            <select
-              value={categoryAvailable ? form.category : ""}
-              aria-invalid={!categoryAvailable || !!error.category}
-              aria-describedby={
-                !categoryAvailable || error.category
-                  ? "category-error"
-                  : undefined
-              }
-              onChange={(e) => {
-                change("category", e.target.value);
-                setError((current) => ({ ...current, category: undefined }));
-              }}
-            >
-              {!categoryAvailable && (
-                <option value="" disabled>
-                  Choose a current category
-                </option>
-              )}
-              {categoryOptions[form.type].map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-            {(!categoryAvailable || error.category) && (
-              <span id="category-error" className="error-text" role="alert">
-                {error.category ||
-                  `“${form.category}” was removed or changed in another tab. Choose a current category; your draft is kept.`}
-              </span>
-            )}
-          </label>
-          <label className="field">
-            Date
+            Amount ({amountCurrency})
             <input
-              type="date"
+              ref={amountInput}
+              type="text"
+              inputMode="decimal"
+              min={amountCurrency === "VND" ? "1" : "0.01"}
+              max="1000000000000000"
+              step={amountCurrency === "VND" ? "1" : "0.01"}
+              placeholder="0"
               required
-              min="1900-01-01"
-              max="2200-12-31"
-              value={form.date}
-              aria-invalid={!!error.date}
-              aria-describedby={error.date ? "date-error" : undefined}
-              onChange={(e) => change("date", e.target.value)}
+              value={form.amount}
+              aria-invalid={!!error.amount}
+              aria-describedby={error.amount ? "amount-error" : undefined}
+              onChange={(e) => change("amount", e.target.value)}
             />
-            {error.date && (
-              <span id="date-error" className="error-text">
-                {error.date}
+            {error.amount && (
+              <span id="amount-error" className="error-text">
+                {error.amount}
+              </span>
+            )}
+            <span className="helper">
+              {amountCurrency === "VND"
+                ? "Whole đồng; 1,500,000 or 1.500.000 both work."
+                : "Use a dot for decimals, e.g. 1,234.56."}
+              {form.type === "expense"
+                ? " Enter the amount with or without a minus sign."
+                : " Enter a positive income amount; a leading + is optional."}
+              {!(form.type === "expense" && hasLeadingPlus(form.amount)) &&
+              amount > 0 &&
+              (amountCurrency !== "VND" || Number.isInteger(amount))
+                ? ` ${money(amount, amountCurrency)}`
+                : ""}
+            </span>
+          </label>
+          {currencyChanged && (
+            <div className="alert error">
+              <p id="draft-currency-warning" role="alert">
+                Your draft amount is in {amountCurrency}. The ledger now uses {currency}.
+                Review the amount before confirming; it will not be converted.
+              </p>
+              <button
+                type="button"
+                className="secondary"
+                aria-describedby="draft-currency-warning"
+                onClick={() => {
+                  setAmountCurrency(currency);
+                  setError((current) => ({ ...current, amount: undefined }));
+                }}
+              >
+                Confirm amount in {currency}
+              </button>
+            </div>
+          )}
+          {saveNotice && (
+            <p className="alert transaction-save-feedback">{saveNotice.text}</p>
+          )}
+          <label className="field">
+            Description
+            <input
+              placeholder={
+                form.type === "income"
+                  ? "e.g. Monthly salary"
+                  : "e.g. Coffee with a friend"
+              }
+              required
+              maxLength="120"
+              value={form.description}
+              aria-invalid={!!error.description}
+              aria-describedby={
+                error.description ? "description-error" : undefined
+              }
+              onChange={(e) => change("description", e.target.value)}
+            />
+            {error.description && (
+              <span id="description-error" className="error-text">
+                {error.description}
               </span>
             )}
           </label>
-        </div>
-        <label className="field">
-          Note <span className="optional">optional</span>
-          <textarea
-            maxLength="500"
-            rows="2"
-            placeholder="Anything you’d like to remember?"
-            value={form.note}
-            onChange={(e) => change("note", e.target.value)}
-          />
-        </label>
-        <div className="modal-actions">
-          {transaction ? (
-            <button
-              type="button"
-              className="danger-button"
-              onClick={(event) =>
-                onDelete(transaction.id, original.current, event)
-              }
-            >
-              <Trash2 aria-hidden="true" size={16} />
-              Delete
+          <div className="form-grid">
+            <label className="field">
+              Category
+              <select
+                value={categoryAvailable ? form.category : ""}
+                aria-invalid={!categoryAvailable || !!error.category}
+                aria-describedby={
+                  !categoryAvailable || error.category
+                    ? "category-error"
+                    : undefined
+                }
+                onChange={(e) => {
+                  change("category", e.target.value);
+                  setError((current) => ({ ...current, category: undefined }));
+                }}
+              >
+                {!categoryAvailable && (
+                  <option value="" disabled>
+                    Choose a current category
+                  </option>
+                )}
+                {categoryOptions[form.type].map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+              {(!categoryAvailable || error.category) && (
+                <span id="category-error" className="error-text" role="alert">
+                  {error.category ||
+                    `“${form.category}” was removed or changed in another tab. Choose a current category; your draft is kept.`}
+                </span>
+              )}
+            </label>
+            <label className="field">
+              Date
+              <input
+                type="date"
+                required
+                min="1900-01-01"
+                max="2200-12-31"
+                value={form.date}
+                aria-invalid={!!error.date}
+                aria-describedby={error.date ? "date-error" : undefined}
+                onChange={(e) => change("date", e.target.value)}
+              />
+              {error.date && (
+                <span id="date-error" className="error-text">
+                  {error.date}
+                </span>
+              )}
+            </label>
+          </div>
+          <label className="field">
+            Note <span className="optional">optional</span>
+            <textarea
+              maxLength="500"
+              rows="2"
+              placeholder="Anything you’d like to remember?"
+              value={form.note}
+              onChange={(e) => change("note", e.target.value)}
+            />
+          </label>
+          <div className="modal-actions">
+            {transaction ? (
+              <button
+                type="button"
+                className="danger-button"
+                onClick={(event) =>
+                  onDelete(transaction.id, original.current, event)
+                }
+              >
+                <Trash2 aria-hidden="true" size={16} />
+                Delete
+              </button>
+            ) : (
+              <button type="button" className="secondary" onClick={requestClose}>
+                Cancel
+              </button>
+            )}
+            <button className="primary" type="submit">
+              <Check aria-hidden="true" size={16} />
+              {saving ? "Saving…" : transaction ? "Save changes" : "Add transaction"}
             </button>
-          ) : (
-            <button type="button" className="secondary" onClick={requestClose}>
-              Cancel
-            </button>
-          )}
-          <button className="primary" type="submit">
-            <Check aria-hidden="true" size={16} />
-            {transaction ? "Save changes" : "Add transaction"}
-          </button>
-          {!transaction && (
-            <button className="secondary" type="submit" value="another">
-              Save and add another
-            </button>
-          )}
-        </div>
+            {!transaction && (
+              <button className="secondary" type="submit" value="another">
+                Save and add another
+              </button>
+            )}
+          </div>
+        </fieldset>
       </form>
     </Modal>
   );

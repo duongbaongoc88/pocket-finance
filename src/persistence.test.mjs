@@ -365,6 +365,53 @@ test("unchanged-row Save after a currency-changing restore rejects without commi
   assert.equal(draft.amount, 33000);
 });
 
+test("observing a currency restore cannot relabel an Add or Edit draft; explicit review permits one retry", async () => {
+  for (const mode of ["personal", "demo"]) for (const action of ["add", "edit"])
+    for (const [enteredCurrency, restoredCurrency] of [["VND", "USD"], ["USD", "VND"]]) {
+      const initial = state();
+      initial.mode = mode;
+      initial[mode].currency = enteredCurrency;
+      const f = setup(JSON.stringify(initial)), opened = readState((await f.a.initialize()).raw),
+        original = opened[mode].transactions[0] || row("reviewed");
+      if (action === "edit" && !opened[mode].transactions.length) {
+        await f.b.mutate((snapshot) => {
+          const latest = readState(snapshot.raw);
+          latest[mode].transactions = [original];
+          return JSON.stringify(latest);
+        });
+      }
+      const draft = { ...original, id: action === "add" ? "new-draft" : original.id,
+        amount: 95000, note: "Keep this typed note" };
+      const restored = await f.b.mutate((snapshot) => {
+        const latest = readState(snapshot.raw);
+        return JSON.stringify(mergeState(latest, { ...latest, [mode]: {
+          ...latest[mode], currency: restoredCurrency,
+        } }, latest, { replaceMode: mode }));
+      });
+      // The UI has received the new snapshot; only the draft's captured unit
+      // can still distinguish the typed amount from a newly entered one.
+      assert.equal(readState((await f.a.read()).raw)[mode].currency, restoredCurrency);
+      const commit = (reviewedCurrency) => f.a.mutate((snapshot) => {
+        const latest = readState(snapshot.raw), target = latest[mode];
+        assertTransactionCurrency(target, reviewedCurrency);
+        latest[mode] = action === "add" ? appendNewTransaction(target, draft, reviewedCurrency)
+          : replaceReviewedTransaction(target, original, draft);
+        return JSON.stringify(mergeState(readState(snapshot.raw), latest, readState(snapshot.raw)));
+      });
+      await assert.rejects(commit(enteredCurrency), /currency changed.*your draft is kept/);
+      assert.deepEqual(await f.b.read(), restored, "refusal writes nothing");
+      assert.equal(draft.amount, 95000);
+      assert.equal(draft.note, "Keep this typed note");
+      const saved = await commit(restoredCurrency), final = readState(saved.raw);
+      assert.equal(final[mode].transactions.filter((t) => t.id === draft.id).length, 1);
+      assert.deepEqual(final[mode].transactions.find((t) => t.id === draft.id), draft);
+      const otherMode = mode === "personal" ? "demo" : "personal";
+      assert.deepEqual(final[otherMode], readState(restored.raw)[otherMode]);
+      assert.deepEqual(saved.reviewVersions, restored.reviewVersions);
+      assert.equal(saved.revision, restored.revision + 1);
+    }
+});
+
 test("queued Delete creates current-epoch Undo, which still refuses a subsequent restore", async () => {
   for (const mode of ["personal", "demo"]) for (const restoreAgain of [false, true]) {
     const initial = state();

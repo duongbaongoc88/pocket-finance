@@ -103,8 +103,9 @@ test("restore conflicts with concurrent changes, not silently replacing them", (
   latest.personal.transactions = [t("new")];
   assert.throws(
     () => mergeState(s, next, latest, { replaceMode: "personal" }),
-    /another tab/,
+    { message: "This ledger changed in another tab. Close this dialog and review the current ledger before replacing it. Nothing was replaced." },
   );
+  assert.deepEqual(latest.personal.transactions, [t("new")]);
 });
 test("cross-tab clear and restore invalidate old delete and import Undo without changing the replacement", () => {
   const before = state(),

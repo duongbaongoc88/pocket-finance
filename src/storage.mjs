@@ -287,7 +287,9 @@ export function mergeState(
         ledgerEpoch(base, mode) !== ledgerEpoch(latest, mode) ||
         !equal(base[mode], latest[mode])
       )
-        conflict();
+        throw new Error(
+          "This ledger changed in another tab. Close this dialog and review the current ledger before replacing it. Nothing was replaced.",
+        );
       result[mode] = next[mode];
       // This is an explicit replacement, even if its contents are identical.
       // Old drafts and Undo operations must not cross this boundary.
