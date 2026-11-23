@@ -178,7 +178,7 @@ function App({ initialSnapshot }) {
   const undoFocusRestore = useRef(null);
   const undoPending = useRef(false);
   const deletePending = useRef(new Set());
-  const dialogTapGuard = useRef(null);
+  const dialogPointerSequence = useRef(false);
   const returnedActivation = useRef(null);
   const storeRef = useRef(store);
   const undoActionsRef = useRef(undoActions);
@@ -186,6 +186,7 @@ function App({ initialSnapshot }) {
     modalGeneration = useRef(0);
   function setModal(next) {
     if (next) {
+      dialogPointerSequence.current = false;
       returnedActivation.current = null;
       if (!document.activeElement?.closest("dialog"))
         modalFocus.current = document.activeElement;
@@ -508,16 +509,13 @@ function App({ initialSnapshot }) {
     setModal({ type: "transaction", transaction });
   }
   function guardDialogRepeat(event) {
-    const guard = dialogTapGuard.current;
-    if (
-      event?.detail > 0 &&
-      guard &&
-      performance.now() < guard.until &&
-      Math.hypot(event.clientX - guard.x, event.clientY - guard.y) < 24
-    ) {
+    // The browser distinguishes a native multi-click from separate single
+    // clicks, even when a slow second click lands after the dialog closes.
+    // Cancel its mousedown too, before the swallowed tail can steal focus.
+    if (dialogPointerSequence.current && event.detail > 1) {
       event.preventDefault();
       event.stopPropagation();
-    }
+    } else if (event.type === "click") dialogPointerSequence.current = false;
   }
   async function persist(next, options = {}) {
     const base = options.baseOverride || store;
@@ -634,7 +632,7 @@ function App({ initialSnapshot }) {
     d.setMonth(d.getMonth() + n);
     setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
   }
-  async function saveTransaction(t, original, { another = false, openedEpoch, enteredCurrency, submitPoint } = {}) {
+  async function saveTransaction(t, original, { another = false, openedEpoch, enteredCurrency, pointerSubmit = false } = {}) {
     // Legacy imported rows acquire their pre-edit identity before fields change.
     if (original && (original.reference || original.importSource))
       t = withImportSource(t, original);
@@ -684,11 +682,7 @@ function App({ initialSnapshot }) {
       // owns this success feedback until it closes or the next submit begins.
       if (another) setNotice(null);
       else {
-        // The trailing pointer click may hit a different row after unmount,
-        // so browser click-count/detail alone cannot identify the repeat.
-        dialogTapGuard.current = submitPoint
-          ? { ...submitPoint, until: performance.now() + 350 }
-          : null;
+        dialogPointerSequence.current = pointerSubmit;
         // Coalesce a rapid second Enter on the control receiving focus back.
         // Other controls, navigation and pointer activation stay available.
         returnedActivation.current = {
@@ -702,18 +696,17 @@ function App({ initialSnapshot }) {
     }
   }
   async function removeTransaction(id, original, event) {
-    const point =
-      event?.detail > 0 ? { x: event.clientX, y: event.clientY } : null;
+    const pointer = event?.detail > 0;
     const operation = `${store.mode}:${id}`;
     if (deletePending.current.has(operation)) return;
     deletePending.current.add(operation);
     try {
-      return await removeTransactionOnce(id, original, point);
+      return await removeTransactionOnce(id, original, pointer);
     } finally {
       deletePending.current.delete(operation);
     }
   }
-  async function removeTransactionOnce(id, original, point) {
+  async function removeTransactionOnce(id, original, pointer) {
     const mode = store.mode,
       reviewed = original || ledger.transactions.find((t) => t.id === id) || { id };
     let deleted, originalIds, staleReview = false;
@@ -746,11 +739,8 @@ function App({ initialSnapshot }) {
       // committed ledger, not the epoch captured by this pending handler.
       const categoryCheckpoint = categoryMoves(saved, mode).length,
         deletedEpoch = ledgerEpoch(saved, mode);
-      // A second tap can arrive after the dialog disappears. Ignore only a
-      // repeat at that point, not keyboard activation or a different row.
-      dialogTapGuard.current = point
-        ? { ...point, until: performance.now() + 350 }
-        : null;
+      // Consume only the native continuation after this editor closes.
+      dialogPointerSequence.current = pointer;
       setModal(null);
       notify("Transaction deleted", false, {
         label: "Undo",
@@ -874,8 +864,10 @@ function App({ initialSnapshot }) {
     <DialogFocus.Provider value={{ focus: modalFocus, notice }}>
       <div
         className="app-shell"
+        onMouseDownCapture={guardDialogRepeat}
         onClickCapture={guardDialogRepeat}
         onKeyDownCapture={(event) => {
+          dialogPointerSequence.current = false;
           if (event.key !== "Enter") {
             returnedActivation.current = null;
             return;
@@ -2627,7 +2619,7 @@ function TransactionModal({
   const original = useRef(transaction),
     initial = useRef(form),
     submission = useRef({ pending: false, completed: null }),
-    submitPointer = useRef(null),
+    submitPointer = useRef(false),
     amountInput = useRef(null),
     draftEpoch = useRef(epoch),
     remembered = useRef({ [form.type]: form.category });
@@ -2662,11 +2654,11 @@ function TransactionModal({
       : signedAmount;
   async function submit(e) {
     e.preventDefault();
-    const submitPoint = submitPointer.current;
-    submitPointer.current = null;
+    const pointerSubmit = submitPointer.current;
+    submitPointer.current = false;
     // Claim synchronously; two activations can arrive before React renders
     // disabled controls. A committed draft also stays consumed after await.
-    // After repeat-add focuses Amount, another Enter must not validate the
+    // After repeat-add focuses Amount, repeats must not validate the
     // untouched blank draft or erase the success. Input starts the next draft.
     if (submission.current.pending || submission.current.completed === form.id ||
         (submission.current.completed && !dirty)) return;
@@ -2727,7 +2719,7 @@ function TransactionModal({
           note: form.note.trim(),
         },
         original.current,
-        { another, openedEpoch: draftEpoch.current, enteredCurrency: amountCurrency, submitPoint },
+        { another, openedEpoch: draftEpoch.current, enteredCurrency: amountCurrency, pointerSubmit },
       );
       if (saved) submission.current.completed = form.id;
       if (saved && another) {
@@ -2770,15 +2762,10 @@ function TransactionModal({
       <form
         onSubmit={submit}
         aria-busy={saving}
-        onKeyDownCapture={() => { submitPointer.current = null; }}
+        onKeyDownCapture={() => { submitPointer.current = false; }}
         onClickCapture={(event) => {
           if (!event.target.closest('button[type="submit"]')) return;
-          submitPointer.current = event.detail > 0
-            ? { x: event.clientX, y: event.clientY }
-            : null;
-          // A native double-click may finish after the first save has already
-          // reset the form. Do not validate that new blank draft as click two.
-          if (event.detail > 1) event.preventDefault();
+          submitPointer.current = event.detail > 0;
         }}
         noValidate
       >
