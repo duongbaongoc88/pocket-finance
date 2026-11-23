@@ -8,7 +8,9 @@ export function queueCurrencyNotice(queue, announcement, published = []) {
 export function currencyNoticeText(queue) {
   if (!queue.length) return "";
   const first = queue[0], newest = queue.at(-1);
-  const changes = first.id === newest.id
+  if (first.fromCurrency === newest.currency)
+    return `Currency is still ${newest.currency}. Amounts were not converted.`;
+  const changes = first.currency === newest.currency
     ? first.currency
     : `${first.currency}, then ${newest.currency}`;
   return `Currency updated to ${changes}. Amounts were not converted.`;

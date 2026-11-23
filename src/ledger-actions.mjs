@@ -44,6 +44,22 @@ const contents = (t) =>
     t.reference || "",
   ]);
 
+export function removeReviewedTransaction(ledger, reviewed) {
+  const current = ledger.transactions.find((t) => t.id === reviewed.id);
+  if (!current)
+    throw new Error(
+      "This transaction no longer exists. It was deleted or the ledger was replaced in another tab. Nothing was deleted.",
+    );
+  if (JSON.stringify(current) !== JSON.stringify(reviewed))
+    throw new Error(
+      "This transaction changed in another tab. Reopen it before deleting.",
+    );
+  return {
+    ...ledger,
+    transactions: ledger.transactions.filter((t) => t.id !== reviewed.id),
+  };
+}
+
 export function appendImport(ledger, imported, duplicateOverrides = new Set()) {
   const seen = new Set(ledger.transactions.flatMap(duplicateKeys));
   for (const t of imported) {

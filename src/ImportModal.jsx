@@ -42,6 +42,9 @@ export default function CSVImportModal({
     changeButton = useRef(null),
     reviewHeading = useRef(null),
     fileInput = useRef(null),
+    confirmationInput = useRef(null),
+    importButton = useRef(null),
+    lastFocusedControl = useRef(null),
     fileFocus = useRef(null),
     reconfirmationId = useRef(0),
     feedback = useRef({ currency, reviewVersion, reset: null, summary: null, id: 0 });
@@ -156,6 +159,14 @@ export default function CSVImportModal({
     !dateConflict &&
     !unmapped.length &&
     (!result.invalid.length || skipInvalid);
+  useLayoutEffect(() => {
+    const button = importButton.current, active = document.activeElement;
+    // Disabling the focused native button can blur it to BODY before effects.
+    // Restore only that lost focus, never a different control the user chose.
+    if (!canImport && lastFocusedControl.current === button &&
+        (active === button || active === document.body))
+      confirmationInput.current?.focus({ preventScroll: true });
+  }, [canImport]);
   const income = incoming
       .filter((t) => t.type === "income")
       .reduce((a, t) => a + t.amount, 0),
@@ -275,7 +286,10 @@ export default function CSVImportModal({
       onClose={onClose}
       wide
       dirty={!!source || loading}
-      onFocus={keepFocusedControlVisible}
+      onFocus={(event) => {
+        lastFocusedControl.current = event.target;
+        keepFocusedControlVisible();
+      }}
       announcement={source && !loading ? announcement : null}
     >
       <p className="modal-description">
@@ -508,6 +522,7 @@ export default function CSVImportModal({
               <input
                 type="checkbox"
                 checked={confirmed}
+                ref={confirmationInput}
                 aria-describedby={confirmed ? undefined : "import-confirmation-state"}
                 // Native disabling blurs the reviewed checkbox on a cross-tab
                 // mismatch. Keep it focusable but prevent changes while blocked.
@@ -753,6 +768,7 @@ export default function CSVImportModal({
         </button>
         <button
           className="primary"
+          ref={importButton}
           disabled={!canImport}
           onClick={() =>
             onImport(

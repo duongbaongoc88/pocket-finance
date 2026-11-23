@@ -84,6 +84,7 @@ import {
 } from "./storage.mjs";
 import {
   restoreDeletedTransaction,
+  removeReviewedTransaction,
   appendConfirmedImport,
   undoImport,
 } from "./ledger-actions.mjs";
@@ -628,7 +629,7 @@ function App({ initialSnapshot }) {
     d.setMonth(d.getMonth() + n);
     setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
   }
-  async function saveTransaction(t, original, { another = false } = {}) {
+  async function saveTransaction(t, original, { another = false, openedEpoch } = {}) {
     // Legacy imported rows acquire their pre-edit identity before fields change.
     if (original && (original.reference || original.importSource))
       t = withImportSource(t, original);
@@ -651,20 +652,25 @@ function App({ initialSnapshot }) {
       return;
     }
     const exists = ledger.transactions.some((x) => x.id === t.id);
-    if (
-      await update(
-        {
-          ...ledger,
-          transactions: exists
-            ? ledger.transactions.map((x) => (x.id === t.id ? t : x))
-            : [...ledger.transactions, t],
-        },
-        `${exists ? "Transaction updated" : "Transaction added"} · ${new Date(t.date + "T12:00:00").toLocaleDateString("en-US", { month: "long", year: "numeric" })}`,
-      )
-    ) {
+    const saved = await update(
+      {
+        ...ledger,
+        transactions: exists
+          ? ledger.transactions.map((x) => (x.id === t.id ? t : x))
+          : [...ledger.transactions, t],
+      },
+      null,
+    );
+    if (saved) {
+      const epoch = ledgerEpoch(saved, store.mode),
+        replaced = !exists && openedEpoch !== undefined && openedEpoch !== epoch,
+        message = replaced
+          ? "The ledger was restored or reset in another tab. Transaction added to the current ledger"
+          : exists ? "Transaction updated" : "Transaction added";
+      notify(`${message} · ${new Date(t.date + "T12:00:00").toLocaleDateString("en-US", { month: "long", year: "numeric" })}`);
       setMonth(t.date.slice(0, 7));
       if (!another) setModal(null);
-      return true;
+      return { epoch };
     }
   }
   async function removeTransaction(id, original, event) {
@@ -680,24 +686,28 @@ function App({ initialSnapshot }) {
     }
   }
   async function removeTransactionOnce(id, original, point) {
-    const deleted = ledger.transactions.find((t) => t.id === id);
-    if (!deleted) return;
-    const originalIds = new Set(ledger.transactions.map((t) => t.id));
-    if (original && JSON.stringify(deleted) !== JSON.stringify(original)) {
-      notify(
-        "This transaction changed in another tab. Reopen it before deleting.",
-        true,
-      );
-      return;
-    }
-    const mode = store.mode;
-    const saved = await update(
-      {
-        ...ledger,
-        transactions: ledger.transactions.filter((t) => t.id !== id),
+    const mode = store.mode,
+      reviewed = original || ledger.transactions.find((t) => t.id === id) || { id };
+    let deleted, originalIds, missing = false;
+    const saved = await persist(store, {
+      mutateLatest: (latest) => {
+        const target = latest[mode];
+        deleted = target.transactions.find((t) => t.id === id);
+        missing = !deleted;
+        // Check the reviewed row inside the atomic write, even if this tab
+        // has not received the other tab's restore/delete notification yet.
+        const next = removeReviewedTransaction(target, reviewed);
+        assertLedgerEpoch(latest, mode, ledgerEpoch(store, mode));
+        originalIds = new Set(target.transactions.map((t) => t.id));
+        return { ...latest, mode: store.mode, [mode]: next };
       },
-      null,
-    );
+    });
+    if (missing) {
+      // persist already announced the rejection. An absent row cannot be
+      // edited or deleted here; close it without creating a spurious Undo.
+      setModal(null);
+      return false;
+    }
     if (saved) {
       const categoryCheckpoint = categoryMoves(saved, mode).length;
       // A second tap can arrive after the dialog disappears. Ignore only a
@@ -1416,18 +1426,22 @@ function App({ initialSnapshot }) {
                         // producing spurious old-currency accessibility events.
                         setCurrencySelection({ currency, mode, id });
                         try {
-                          const saved = await mutateLatestLedger(mode, (latest) => ({
-                            ...latest,
-                            currency,
-                          }));
+                          let fromCurrency;
+                          const saved = await mutateLatestLedger(mode, (latest) => {
+                            // Remember the actual committed predecessor, not a
+                            // potentially stale or pending select value.
+                            fromCurrency = latest.currency;
+                            return { ...latest, currency };
+                          });
                           if (!saved) return;
-                          const text = `Currency updated to ${currency}. Amounts were not converted.`;
+                          const text = currencyNoticeText([{ id, currency, fromCurrency }]);
                           setNotice({ text, error: false, kind: "currency", currencyRequestId: id });
                           // Only unpublished changes form the next first/newest
                           // burst; a recent spoken head is not a new first change.
                           const announcement = {
                             id,
                             currency,
+                            fromCurrency,
                             requestedAt: Date.now(),
                             text,
                           };
@@ -1686,6 +1700,7 @@ function App({ initialSnapshot }) {
             transaction={modal.transaction}
             selectedMonth={month}
             currency={ledger.currency}
+            epoch={ledgerEpoch(store, store.mode)}
             categoryNames={categoryNames}
             categoryOptions={{
               income: categoriesForType(ledger, "income"),
@@ -2514,6 +2529,7 @@ function TransactionModal({
   transaction,
   selectedMonth = monthKey(),
   currency,
+  epoch,
   categoryNames = categories,
   categoryOptions = {
     income: categories.filter((c) =>
@@ -2539,6 +2555,7 @@ function TransactionModal({
     [error, setError] = useState({});
   const original = useRef(transaction),
     initial = useRef(form),
+    draftEpoch = useRef(epoch),
     remembered = useRef({ [form.type]: form.category });
   const dirty = JSON.stringify(form) !== JSON.stringify(initial.current);
   const categoryAvailable = categoryOptions[form.type].includes(form.category);
@@ -2616,9 +2633,12 @@ function TransactionModal({
         note: form.note.trim(),
       },
       original.current,
-      { another },
+      { another, openedEpoch: draftEpoch.current },
     );
     if (saved && another) {
+      // Save-and-add-another begins a fresh draft in the committed ledger,
+      // not the ledger in which the previous draft was originally opened.
+      draftEpoch.current = saved.epoch;
       const next = {
         ...form,
         id: crypto.randomUUID(),

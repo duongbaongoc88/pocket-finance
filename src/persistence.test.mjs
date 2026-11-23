@@ -4,7 +4,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { createLedgerStorage, FORMAT } from "./persistence.mjs";
 import { emptyLedger, categoryList } from "./finance.mjs";
 import { STORAGE, readState, mergeState, resetLedgerEpochs, ledgerEpoch } from "./storage.mjs";
-import { appendConfirmedImport } from "./ledger-actions.mjs";
+import { appendConfirmedImport, removeReviewedTransaction } from "./ledger-actions.mjs";
 
 const row = (id) => ({ id, date: "2026-11-21", type: "expense", amount: 125,
   description: id, category: "Other", note: "" });
@@ -187,6 +187,26 @@ test("a rejected mutation rolls back without publishing or altering either ledge
   await assert.rejects(f.b.mutate(() => { throw new Error("conflict"); }), /conflict/);
   assert.deepEqual(await f.a.read(), before);
   assert.equal(f.values.get(STORAGE), signal);
+});
+
+test("Delete queued after restore rejects the missing row against canonical data without a write", async () => {
+  const f = setup(), before = await f.a.initialize(), reviewed = readState(before.raw).personal.transactions[0];
+  const restore = f.b.mutate((snapshot) => {
+    const latest = readState(snapshot.raw);
+    return JSON.stringify(mergeState(latest,
+      { ...latest, personal: { ...latest.personal, transactions: [row("restored")] } },
+      latest, { replaceMode: "personal" }));
+  });
+  const deletion = f.a.mutate((snapshot) => {
+    const latest = readState(snapshot.raw);
+    latest.personal = removeReviewedTransaction(latest.personal, reviewed);
+    return JSON.stringify(latest);
+  });
+  const rejection = assert.rejects(deletion, /no longer exists.*Nothing was deleted/);
+  const restored = await restore;
+  await rejection;
+  assert.deepEqual(await f.a.read(), restored);
+  assert.equal(JSON.parse(f.values.get(STORAGE)).revision, restored.revision);
 });
 
 test("notification failure after commit never loses or misreports the saved transaction", async () => {

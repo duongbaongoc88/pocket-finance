@@ -13,6 +13,7 @@ import {
   appendImport,
   appendConfirmedImport,
   restoreDeletedTransaction,
+  removeReviewedTransaction,
   undoImport,
 } from "./ledger-actions.mjs";
 
@@ -30,6 +31,32 @@ const ledger = (transactions) => ({
   ...emptyLedger(),
   currency: "USD",
   transactions,
+});
+
+test("stale Delete reports an absent transaction without changing the replacement ledger", () => {
+  const current = ledger([transaction("restored")]), before = structuredClone(current);
+  assert.throws(() => removeReviewedTransaction(current, transaction("gone")),
+    /no longer exists.*Nothing was deleted/);
+  assert.deepEqual(current, before);
+});
+
+test("stale Delete preserves another tab's edits to the reviewed transaction", () => {
+  const reviewed = transaction("reviewed"),
+    current = ledger([{ ...reviewed, amount: 9.85 }]),
+    before = structuredClone(current);
+  assert.throws(() => removeReviewedTransaction(current, reviewed),
+    /changed in another tab/);
+  assert.deepEqual(current, before);
+});
+
+test("Delete removes only the unchanged reviewed row and preserves unrelated ledger data", () => {
+  const reviewed = transaction("reviewed"),
+    current = { ...ledger([reviewed, transaction("kept")]),
+      budgets: { "2026-11": { Other: 125 } } },
+    before = structuredClone(current);
+  const saved = removeReviewedTransaction(current, reviewed);
+  assert.deepEqual(saved, { ...before, transactions: [transaction("kept")] });
+  assert.deepEqual(current, before);
 });
 
 test("CSV import rejects stale or missing currency consent without changing the latest ledger", () => {
