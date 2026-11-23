@@ -2756,6 +2756,11 @@ textarea {
   box-shadow: 0 4px 10px white;
   line-height: 1.7;
 }
+.transaction-save-feedback {
+  border: 1px solid var(--accent);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
 .import-totals > span,
 .import-live-summary > span {
   color: var(--text-muted);

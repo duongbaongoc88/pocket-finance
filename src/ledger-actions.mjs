@@ -45,13 +45,17 @@ const contents = (t) =>
     t.reference || "",
   ]);
 
-// A new row may cross a restore/reset boundary, but must only append to the
-// canonical ledger. Never merge a cached ledger or reinterpret its currency.
-export function appendNewTransaction(ledger, transaction, enteredCurrency) {
+export function assertTransactionCurrency(ledger, enteredCurrency) {
   if (enteredCurrency !== ledger.currency)
     throw new Error(
       `The ledger currency changed to ${ledger.currency} in another tab. Review the amount before saving; your draft is kept.`,
     );
+}
+
+// A new row may cross a restore/reset boundary, but must only append to the
+// canonical ledger. Never merge a cached ledger or reinterpret its currency.
+export function appendNewTransaction(ledger, transaction, enteredCurrency) {
+  assertTransactionCurrency(ledger, enteredCurrency);
   if (!categoriesForType(ledger, transaction.type).includes(transaction.category))
     throw new Error(
       "This category is no longer available. Choose a current category; your draft is kept.",

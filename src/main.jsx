@@ -87,6 +87,7 @@ import {
   removeReviewedTransaction,
   appendNewTransaction,
   replaceReviewedTransaction,
+  assertTransactionCurrency,
   appendConfirmedImport,
   undoImport,
 } from "./ledger-actions.mjs";
@@ -443,7 +444,7 @@ function App({ initialSnapshot }) {
       window.removeEventListener("focus", sync);
     };
   }, []);
-  function notify(text, error = false, action = null) {
+  function notify(text, error = false, action = null, undoState = store) {
     if (action) {
       setNotice(null);
       setUndoExpanded(false);
@@ -451,8 +452,8 @@ function App({ initialSnapshot }) {
         {
           ...action,
           id: crypto.randomUUID(),
-          mode: store.mode,
-          epoch: ledgerEpoch(store, store.mode),
+          mode: undoState.mode,
+          epoch: ledgerEpoch(undoState, undoState.mode),
           text: action.text || text,
         },
         ...current,
@@ -645,11 +646,14 @@ function App({ initialSnapshot }) {
         if (editing) {
           try {
             next = replaceReviewedTransaction(target, original, t);
-            assertLedgerEpoch(latest, mode, openedEpoch ?? ledgerEpoch(store, mode));
           } catch (error) {
             staleReview = true;
             throw error;
           }
+          // Save and Delete use the same canonical row-level review. A restore
+          // alone must not discard a draft when its original row is unchanged.
+          // Non-row failures retain the editor and its draft for review/retry.
+          assertTransactionCurrency(target, ledger.currency);
           if (!categoriesForType(target, t.type).includes(t.category))
             throw new Error(
               "This category is no longer available. Choose a current category; your draft is kept.",
@@ -672,10 +676,16 @@ function App({ initialSnapshot }) {
         message = replaced
           ? "The ledger was restored or reset in another tab. Transaction added to the current ledger"
           : editing ? "Transaction updated" : "Transaction added";
-      notify(`${message} · ${new Date(t.date + "T12:00:00").toLocaleDateString("en-US", { month: "long", year: "numeric" })}`);
+      const feedback = `${message} · ${new Date(t.date + "T12:00:00").toLocaleDateString("en-US", { month: "long", year: "numeric" })}`;
       setMonth(t.date.slice(0, 7));
-      if (!another) setModal(null);
-      return { epoch };
+      // A still-open native dialog makes page-level notices inert. The form
+      // owns this success feedback until it closes or the next submit begins.
+      if (another) setNotice(null);
+      else {
+        notify(feedback);
+        setModal(null);
+      }
+      return { epoch, message: feedback };
     }
   }
   async function removeTransaction(id, original, event) {
@@ -703,7 +713,6 @@ function App({ initialSnapshot }) {
         let next;
         try {
           next = removeReviewedTransaction(target, reviewed);
-          assertLedgerEpoch(latest, mode, ledgerEpoch(store, mode));
         } catch (error) {
           staleReview = true;
           throw error;
@@ -714,13 +723,16 @@ function App({ initialSnapshot }) {
     });
     if (staleReview) {
       // persist already announced the rejection. Do not leave an obsolete
-      // row open after a missing/changed-row or replaced-ledger rejection.
+      // row open after a missing/changed-row rejection.
       // Ordinary storage failures keep the editor available for retry.
       setModal(null);
       return false;
     }
     if (saved) {
-      const categoryCheckpoint = categoryMoves(saved, mode).length;
+      // A reviewed Delete may cross a restore. Its new Undo belongs to the
+      // committed ledger, not the epoch captured by this pending handler.
+      const categoryCheckpoint = categoryMoves(saved, mode).length,
+        deletedEpoch = ledgerEpoch(saved, mode);
       // A second tap can arrive after the dialog disappears. Ignore only a
       // repeat at that point, not keyboard activation or a different row.
       deleteTapGuard.current = point
@@ -747,7 +759,7 @@ function App({ initialSnapshot }) {
               );
               restored = next !== target;
               return next;
-            })
+            }, deletedEpoch)
           ) {
             notify(
               restored
@@ -758,7 +770,7 @@ function App({ initialSnapshot }) {
           }
           return false;
         },
-      });
+      }, saved);
     }
   }
   function exportOriginal() {
@@ -2573,7 +2585,8 @@ function TransactionModal({
         note: "",
       },
     ),
-    [error, setError] = useState({});
+    [error, setError] = useState({}),
+    [saveNotice, setSaveNotice] = useState(null);
   const original = useRef(transaction),
     initial = useRef(form),
     draftEpoch = useRef(epoch),
@@ -2603,6 +2616,7 @@ function TransactionModal({
       : signedAmount;
   async function submit(e) {
     e.preventDefault();
+    setSaveNotice(null);
     const errors = {};
     if (
       form.type === "expense" &&
@@ -2669,7 +2683,14 @@ function TransactionModal({
       };
       initial.current = next;
       setForm(next);
-      setTimeout(() => document.querySelector("dialog input")?.focus(), 0);
+      setSaveNotice({ id: crypto.randomUUID(), text: saved.message, polite: true });
+      setTimeout(() => {
+        const input = document.querySelector("dialog input");
+        input?.focus({ preventScroll: true });
+        // The inline confirmation follows Amount. Align both in view without
+        // an overlay that can cover the focused input after a phone resize.
+        input?.closest(".field")?.scrollIntoView({ block: "start", behavior: "instant" });
+      }, 0);
     }
   }
   return (
@@ -2677,6 +2698,7 @@ function TransactionModal({
       title={transaction ? "Transaction details" : "A new little detail"}
       onClose={onClose}
       dirty={dirty}
+      announcement={saveNotice}
     >
       <p className="modal-description">
         {transaction
@@ -2746,6 +2768,9 @@ function TransactionModal({
               : ""}
           </span>
         </label>
+        {saveNotice && (
+          <p className="alert transaction-save-feedback">{saveNotice.text}</p>
+        )}
         <label className="field">
           Description
           <input

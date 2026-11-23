@@ -4,7 +4,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { createLedgerStorage, FORMAT } from "./persistence.mjs";
 import { emptyLedger, categoryList } from "./finance.mjs";
 import { STORAGE, readState, mergeState, resetLedgerEpochs, ledgerEpoch, assertLedgerEpoch } from "./storage.mjs";
-import { appendConfirmedImport, removeReviewedTransaction, appendNewTransaction, replaceReviewedTransaction } from "./ledger-actions.mjs";
+import { appendConfirmedImport, removeReviewedTransaction, appendNewTransaction, replaceReviewedTransaction, assertTransactionCurrency, restoreDeletedTransaction } from "./ledger-actions.mjs";
 
 const row = (id) => ({ id, date: "2026-11-21", type: "expense", amount: 125,
   description: id, category: "Other", note: "" });
@@ -292,7 +292,6 @@ test("Save queued after same-id restore rejects the reviewed row without touchin
   const saving = f.a.mutate((snapshot) => {
     const latest = readState(snapshot.raw);
     const next = replaceReviewedTransaction(latest.personal, reviewed, draft);
-    assertLedgerEpoch(latest, "personal", ledgerEpoch(opened, "personal"));
     return JSON.stringify(mergeState(latest, { ...latest, personal: next }, latest));
   });
   const rejection = assert.rejects(saving, /changed or was deleted.*Reopen it before saving/),
@@ -301,20 +300,121 @@ test("Save queued after same-id restore rejects the reviewed row without touchin
   assert.deepEqual(await f.a.read(), restored);
 });
 
-test("a frozen Edit cannot cross an identical restore even when the reviewed row still matches", async () => {
+test("Save and Delete queued after restore both accept unchanged reviewed rows without reviving unrelated data", async () => {
+  for (const mode of ["personal", "demo"]) for (const action of ["save", "delete"])
+    for (const identical of [false, true]) {
+      const initial = state();
+      initial.mode = mode;
+      initial[mode] = { ...completeLedger(),
+        transactions: [row("R1"), row("R2"), row("R3")],
+        budgets: { "2026-11": { Other: 900 } } };
+      const f = setup(JSON.stringify(initial)), backup = readState((await f.a.initialize()).raw);
+      if (!identical) await f.b.mutate((snapshot) => {
+        const latest = readState(snapshot.raw);
+        latest[mode].transactions.push(row("R4"));
+        return JSON.stringify(latest);
+      });
+      const reviewed = backup[mode].transactions[0], draft = { ...reviewed, amount: 33000 },
+        restore = f.b.mutate((snapshot) => {
+          const latest = readState(snapshot.raw);
+          return JSON.stringify(mergeState(latest, { ...latest, [mode]: backup[mode] }, latest,
+            { replaceMode: mode }));
+        }),
+        mutation = f.a.mutate((snapshot) => {
+          const latest = readState(snapshot.raw), target = latest[mode],
+            next = action === "save" ? replaceReviewedTransaction(target, reviewed, draft)
+              : removeReviewedTransaction(target, reviewed);
+          return JSON.stringify(mergeState(latest, { ...latest, [mode]: next }, latest));
+        });
+      const restoredSnapshot = await restore, savedSnapshot = await mutation,
+        restored = readState(restoredSnapshot.raw), saved = readState(savedSnapshot.raw),
+        otherMode = mode === "personal" ? "demo" : "personal";
+      assert.notEqual(ledgerEpoch(restored, mode), ledgerEpoch(backup, mode));
+      assert.deepEqual(saved[mode], { ...restored[mode], transactions: action === "save"
+        ? [draft, ...restored[mode].transactions.slice(1)] : restored[mode].transactions.slice(1) });
+      assert.deepEqual(saved[otherMode], restored[otherMode]);
+      assert.deepEqual(saved.ledgerEpochs, restored.ledgerEpochs);
+      assert.deepEqual(saved.categoryMoves, restored.categoryMoves);
+      assert.deepEqual(savedSnapshot.reviewVersions, restoredSnapshot.reviewVersions);
+      assert.equal(savedSnapshot.revision, restoredSnapshot.revision + 1);
+      assert.deepEqual(await f.b.read(), savedSnapshot);
+      // Allowing reviewed row actions does not revive an old Undo authority.
+      assert.throws(() => assertLedgerEpoch(saved, mode, ledgerEpoch(backup, mode)),
+        /old action is no longer available/);
+    }
+});
+
+test("unchanged-row Save after a currency-changing restore rejects without committing the draft", async () => {
   const f = setup(), opened = readState((await f.a.initialize()).raw),
-    reviewed = opened.personal.transactions[0];
+    reviewed = opened.personal.transactions[0], draft = { ...reviewed, amount: 33000 };
   const restore = f.b.mutate((snapshot) => {
     const latest = readState(snapshot.raw);
-    return JSON.stringify(mergeState(latest, latest, latest, { replaceMode: "personal" }));
+    return JSON.stringify(mergeState(latest, { ...latest, personal: { ...latest.personal,
+      currency: "USD" } }, latest, { replaceMode: "personal" }));
   });
   const saving = f.a.mutate((snapshot) => {
-    const latest = readState(snapshot.raw);
-    const next = replaceReviewedTransaction(latest.personal, reviewed, { ...reviewed, note: "Old draft" });
-    assertLedgerEpoch(latest, "personal", ledgerEpoch(opened, "personal"));
+    const latest = readState(snapshot.raw), target = latest.personal,
+      next = replaceReviewedTransaction(target, reviewed, draft);
+    assertTransactionCurrency(target, opened.personal.currency);
     return JSON.stringify(mergeState(latest, { ...latest, personal: next }, latest));
   });
-  const rejection = assert.rejects(saving, /old action is no longer available/), restored = await restore;
+  const rejection = assert.rejects(saving, /currency changed to USD.*your draft is kept/),
+    restored = await restore;
   await rejection;
   assert.deepEqual(await f.a.read(), restored);
+  assert.equal(draft.amount, 33000);
+});
+
+test("queued Delete creates current-epoch Undo, which still refuses a subsequent restore", async () => {
+  for (const mode of ["personal", "demo"]) for (const restoreAgain of [false, true]) {
+    const initial = state();
+    initial.mode = mode;
+    initial[mode].transactions = [row("R1"), row("R2"), row("R3")];
+    const f = setup(JSON.stringify(initial)), backup = readState((await f.a.initialize()).raw),
+      reviewed = backup[mode].transactions[0];
+    await f.b.mutate((snapshot) => {
+      const latest = readState(snapshot.raw);
+      latest[mode].transactions.push(row("R4"));
+      return JSON.stringify(latest);
+    });
+    const restore = f.b.mutate((snapshot) => {
+      const latest = readState(snapshot.raw);
+      return JSON.stringify(mergeState(latest, { ...latest, [mode]: backup[mode] }, latest,
+        { replaceMode: mode }));
+    });
+    let originalIds;
+    const deletion = f.a.mutate((snapshot) => {
+      const latest = readState(snapshot.raw), target = latest[mode],
+        next = removeReviewedTransaction(target, reviewed);
+      originalIds = new Set(target.transactions.map((t) => t.id));
+      return JSON.stringify(mergeState(latest, { ...latest, [mode]: next }, latest));
+    });
+    await restore;
+    const deletedSnapshot = await deletion, deleted = readState(deletedSnapshot.raw),
+      undoEpoch = ledgerEpoch(deleted, mode);
+    assert.notEqual(undoEpoch, ledgerEpoch(backup, mode));
+    assert.deepEqual(deleted[mode].transactions, [row("R2"), row("R3")]);
+    assert.throws(() => assertLedgerEpoch(deleted, mode, ledgerEpoch(backup, mode)),
+      /old action is no longer available/);
+    const beforeUndo = restoreAgain ? await f.b.mutate((snapshot) => {
+      const latest = readState(snapshot.raw);
+      return JSON.stringify(mergeState(latest, latest, latest, { replaceMode: mode }));
+    }) : deletedSnapshot;
+    const undo = () => f.a.mutate((snapshot) => {
+      const latest = readState(snapshot.raw);
+      assertLedgerEpoch(latest, mode, undoEpoch);
+      const next = restoreDeletedTransaction(latest[mode], reviewed, originalIds);
+      return JSON.stringify(mergeState(latest, { ...latest, [mode]: next }, latest));
+    });
+    if (restoreAgain) {
+      await assert.rejects(undo(), /old action is no longer available/);
+      assert.deepEqual(await f.b.read(), beforeUndo);
+    } else {
+      const undone = await undo();
+      assert.deepEqual(readState(undone.raw), { ...deleted, [mode]: { ...deleted[mode],
+        transactions: [row("R2"), row("R3"), row("R1")] } });
+      assert.deepEqual(undone.reviewVersions, deletedSnapshot.reviewVersions);
+      assert.deepEqual(await f.b.read(), undone);
+    }
+  }
 });

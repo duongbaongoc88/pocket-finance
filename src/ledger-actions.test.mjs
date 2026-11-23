@@ -16,6 +16,7 @@ import {
   removeReviewedTransaction,
   appendNewTransaction,
   replaceReviewedTransaction,
+  assertTransactionCurrency,
   undoImport,
 } from "./ledger-actions.mjs";
 
@@ -52,6 +53,16 @@ test("new Add does not silently reinterpret an amount under a different canonica
   assert.throws(() => appendNewTransaction(current, transaction("incoming"), "VND"),
     /currency changed to USD.*Review the amount/);
   assert.deepEqual(current, before);
+});
+
+test("a reviewed Save cannot reinterpret its draft in a different canonical currency", () => {
+  const reviewed = transaction("reviewed"), draft = { ...reviewed, amount: 33 },
+    current = ledger([reviewed]), before = structuredClone(current);
+  assert.deepEqual(replaceReviewedTransaction(current, reviewed, draft).transactions, [draft]);
+  assert.throws(() => assertTransactionCurrency(current, "VND"),
+    /currency changed to USD.*your draft is kept/);
+  assert.deepEqual(current, before);
+  assert.doesNotThrow(() => assertTransactionCurrency(current, "USD"));
 });
 
 test("new Add checks category availability and type against the current ledger", () => {
