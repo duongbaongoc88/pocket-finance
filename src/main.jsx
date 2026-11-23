@@ -178,7 +178,7 @@ function App({ initialSnapshot }) {
   const undoFocusRestore = useRef(null);
   const undoPending = useRef(false);
   const deletePending = useRef(new Set());
-  const dialogPointerSequence = useRef(false);
+  const dialogPointerSequence = useRef(null);
   const returnedActivation = useRef(null);
   const storeRef = useRef(store);
   const undoActionsRef = useRef(undoActions);
@@ -186,7 +186,7 @@ function App({ initialSnapshot }) {
     modalGeneration = useRef(0);
   function setModal(next) {
     if (next) {
-      dialogPointerSequence.current = false;
+      dialogPointerSequence.current = null;
       returnedActivation.current = null;
       if (!document.activeElement?.closest("dialog"))
         modalFocus.current = document.activeElement;
@@ -509,13 +509,18 @@ function App({ initialSnapshot }) {
     setModal({ type: "transaction", transaction });
   }
   function guardDialogRepeat(event) {
-    // The browser distinguishes a native multi-click from separate single
-    // clicks, even when a slow second click lands after the dialog closes.
-    // Cancel its mousedown too, before the swallowed tail can steal focus.
-    if (dialogPointerSequence.current && event.detail > 1) {
+    const guard = dialogPointerSequence.current;
+    // Native multi-clicks can finish slowly. A tiny near-point fallback also
+    // catches pointer jitter that Chrome reports as a separate single click,
+    // without swallowing a deliberate row click farther away or a new modal.
+    const jitteredTail = guard && event.detail === 1 &&
+      performance.now() < guard.until &&
+      Math.hypot(event.clientX - guard.x, event.clientY - guard.y) <= 4;
+    // Cancel mousedown too, before a swallowed tail can steal returned focus.
+    if (guard && (event.detail > 1 || jitteredTail)) {
       event.preventDefault();
       event.stopPropagation();
-    } else if (event.type === "click") dialogPointerSequence.current = false;
+    } else if (event.type === "click") dialogPointerSequence.current = null;
   }
   async function persist(next, options = {}) {
     const base = options.baseOverride || store;
@@ -682,7 +687,8 @@ function App({ initialSnapshot }) {
       // owns this success feedback until it closes or the next submit begins.
       if (another) setNotice(null);
       else {
-        dialogPointerSequence.current = pointerSubmit;
+        dialogPointerSequence.current = pointerSubmit
+          ? { ...pointerSubmit, until: performance.now() + 350 } : null;
         // Coalesce a rapid second Enter on the control receiving focus back.
         // Other controls, navigation and pointer activation stay available.
         returnedActivation.current = {
@@ -696,7 +702,8 @@ function App({ initialSnapshot }) {
     }
   }
   async function removeTransaction(id, original, event) {
-    const pointer = event?.detail > 0;
+    const pointer = event?.detail > 0
+      ? { x: event.clientX, y: event.clientY } : null;
     const operation = `${store.mode}:${id}`;
     if (deletePending.current.has(operation)) return;
     deletePending.current.add(operation);
@@ -739,8 +746,9 @@ function App({ initialSnapshot }) {
       // committed ledger, not the epoch captured by this pending handler.
       const categoryCheckpoint = categoryMoves(saved, mode).length,
         deletedEpoch = ledgerEpoch(saved, mode);
-      // Consume only the native continuation after this editor closes.
-      dialogPointerSequence.current = pointer;
+      // Consume the trailing activation after this editor closes.
+      dialogPointerSequence.current = pointer
+        ? { ...pointer, until: performance.now() + 350 } : null;
       setModal(null);
       notify("Transaction deleted", false, {
         label: "Undo",
@@ -867,7 +875,7 @@ function App({ initialSnapshot }) {
         onMouseDownCapture={guardDialogRepeat}
         onClickCapture={guardDialogRepeat}
         onKeyDownCapture={(event) => {
-          dialogPointerSequence.current = false;
+          dialogPointerSequence.current = null;
           if (event.key !== "Enter") {
             returnedActivation.current = null;
             return;
@@ -2619,7 +2627,7 @@ function TransactionModal({
   const original = useRef(transaction),
     initial = useRef(form),
     submission = useRef({ pending: false, completed: null }),
-    submitPointer = useRef(false),
+    submitPointer = useRef(null),
     amountInput = useRef(null),
     draftEpoch = useRef(epoch),
     remembered = useRef({ [form.type]: form.category });
@@ -2655,7 +2663,7 @@ function TransactionModal({
   async function submit(e) {
     e.preventDefault();
     const pointerSubmit = submitPointer.current;
-    submitPointer.current = false;
+    submitPointer.current = null;
     // Claim synchronously; two activations can arrive before React renders
     // disabled controls. A committed draft also stays consumed after await.
     // After repeat-add focuses Amount, repeats must not validate the
@@ -2762,10 +2770,11 @@ function TransactionModal({
       <form
         onSubmit={submit}
         aria-busy={saving}
-        onKeyDownCapture={() => { submitPointer.current = false; }}
+        onKeyDownCapture={() => { submitPointer.current = null; }}
         onClickCapture={(event) => {
           if (!event.target.closest('button[type="submit"]')) return;
-          submitPointer.current = event.detail > 0;
+          submitPointer.current = event.detail > 0
+            ? { x: event.clientX, y: event.clientY } : null;
         }}
         noValidate
       >
