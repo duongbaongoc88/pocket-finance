@@ -85,7 +85,7 @@ import {
 } from "./storage.mjs";
 import {
   restoreDeletedTransaction,
-  appendImport,
+  appendConfirmedImport,
   undoImport,
 } from "./ledger-actions.mjs";
 import CSVImportModal from "./ImportModal.jsx";
@@ -247,7 +247,7 @@ function App() {
         setCurrencySpeech({
           ...currencyAnnouncement,
           text: combined
-            ? `Currency updated to ${currencyAnnouncement.currency}, then ${newestCurrencyAnnouncement.currency}.`
+            ? `Currency updated to ${currencyAnnouncement.currency}, then ${newestCurrencyAnnouncement.currency}. Amounts were not converted.`
             : currencyAnnouncement.text,
           consumed: combined
             ? [currencyAnnouncement.id, newestCurrencyAnnouncement.id]
@@ -286,9 +286,8 @@ function App() {
         ? current
         : { ...downloadAnnouncement, error: false, kind: "download" },
     );
-    // Distinct numbered requests do not need a blank-text timer. Keep the
-    // spoken acknowledgment short; the visual notice retains the save caveat.
-    setDownloadSpeech(`${downloadAnnouncement.label} download requested. Request ${downloadAnnouncement.requestNumber}.`);
+    // The numbered request and save caveat belong in both channels.
+    setDownloadSpeech(`${downloadAnnouncement.label} download requested. Request ${downloadAnnouncement.requestNumber}. Check that the file was saved.`);
     const advance = setTimeout(
       () =>
         setDownloadAnnouncements((queue) =>
@@ -1385,8 +1384,10 @@ function App() {
                       value={pendingCurrency ?? ledger.currency}
                       aria-busy={pendingCurrency !== null}
                       onChange={async (e) => {
-                        const currency = e.target.value,
-                          mode = store.mode,
+                        const currency = e.target.value;
+                        // Same-value synthetic events are not a first change.
+                        if (currency === (pendingCurrency ?? ledger.currency)) return;
+                        const mode = store.mode,
                           id = ++currencyRequestNumber.current;
                         // A controlled select must update synchronously. Waiting
                         // for the storage lock reverts its native value first,
@@ -1406,7 +1407,7 @@ function App() {
                             id,
                             currency,
                             requestedAt: Date.now(),
-                            text: `Currency updated to ${currency}. No conversion.`,
+                            text,
                           };
                           setCurrencyAnnouncements((queue) =>
                             queue.length ? [queue[0], announcement] : [announcement],
@@ -1716,12 +1717,16 @@ function App() {
             existing={ledger.transactions}
             categoryNames={categoryNames}
             onClose={() => setModal(null)}
-            onImport={async (transactions, duplicateOverrides) => {
+            onImport={async (transactions, duplicateOverrides, reviewedCurrency) => {
               const mode = store.mode;
               if (
-                await mutateLatestLedger(mode, (target) =>
-                  appendImport(target, transactions, duplicateOverrides),
-                )
+                await mutateLatestLedger(mode, (target, latest) => {
+                  // Resync the review even when its storage event is still
+                  // queued. The guarded append below leaves storage untouched.
+                  if (target.currency !== reviewedCurrency)
+                    setStore({ ...latest, mode: storeRef.current.mode });
+                  return appendConfirmedImport(target, transactions, reviewedCurrency, duplicateOverrides);
+                })
               ) {
                 if (transactions.length)
                   setMonth(

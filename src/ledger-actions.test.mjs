@@ -11,6 +11,7 @@ import {
 } from "./finance.mjs";
 import {
   appendImport,
+  appendConfirmedImport,
   restoreDeletedTransaction,
   undoImport,
 } from "./ledger-actions.mjs";
@@ -29,6 +30,29 @@ const ledger = (transactions) => ({
   ...emptyLedger(),
   currency: "USD",
   transactions,
+});
+
+test("CSV import rejects stale or missing currency consent without changing the latest ledger", () => {
+  for (const [reviewed, current] of [["VND", "USD"], ["USD", "VND"], [null, "USD"], [undefined, "VND"]]) {
+    const latest = { ...ledger([transaction("kept")]), currency: current };
+    const before = JSON.stringify(latest);
+    assert.throws(
+      () => appendConfirmedImport(latest, [transaction("incoming", "new")], reviewed),
+      /Confirm the statement currency again/,
+    );
+    assert.equal(JSON.stringify(latest), before);
+  }
+});
+
+test("fresh currency consent imports exact rows and preserves current ledger changes", () => {
+  for (const currency of ["USD", "VND"]) {
+    const latest = { ...ledger([transaction("kept")]), currency };
+    const incoming = { ...transaction("incoming", "new"), amount: currency === "VND" ? 4500 : 4.5 };
+    const saved = appendConfirmedImport(latest, [incoming], currency);
+    assert.equal(saved.currency, currency);
+    assert.deepEqual(saved.transactions, [...latest.transactions, incoming]);
+    assert.equal(latest.transactions.length, 1);
+  }
 });
 
 test("delete Undo refuses unknown category changes without guessing or changing the ledger", () => {

@@ -71,3 +71,18 @@ export function undoImport(ledger, imported) {
     transactions: ledger.transactions.filter((t) => !originals.has(t.id)),
   };
 }
+
+// Check inside the shared write lock: the storage event updating an open CSV
+// review may not have arrived when its Import button is activated.
+export function appendConfirmedImport(
+  ledger,
+  imported,
+  reviewedCurrency,
+  duplicateOverrides = new Set(),
+) {
+  if (reviewedCurrency !== ledger.currency)
+    throw new Error(
+      "The ledger currency changed. Confirm the statement currency again before importing; nothing was imported.",
+    );
+  return appendImport(ledger, imported, duplicateOverrides);
+}

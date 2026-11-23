@@ -29,7 +29,7 @@ export default function CSVImportModal({
     [skipDuplicates, setSkipDuplicates] = useState(true),
     [included, setIncluded] = useState([]),
     [categoryMapping, setCategoryMapping] = useState({}),
-    [confirmed, setConfirmed] = useState(false),
+    [confirmedCurrency, setConfirmedCurrency] = useState(null),
     [skipInvalid, setSkipInvalid] = useState(false),
     [previewPage, setPreviewPage] = useState(0),
     [reconfirmation, setReconfirmation] = useState(null),
@@ -43,10 +43,13 @@ export default function CSVImportModal({
     fileInput = useRef(null),
     fileFocus = useRef(null),
     reconfirmationId = useRef(0),
-    feedback = useRef({ reset: null, summary: null, id: 0 });
+    feedback = useRef({ currency, reset: null, summary: null, id: 0 });
+  // Consent applies to the currency actually reviewed, not a changing label.
+  // Derive this before effects so a cross-tab change cannot render enabled.
+  const confirmed = confirmedCurrency === currency;
   const currencyHint = "Confirm the statement currency to continue.";
   function resetConfirmation(announce = true) {
-    setConfirmed(false);
+    setConfirmedCurrency(null);
     setReconfirmation(announce ? {
       id: ++reconfirmationId.current,
       text: currencyHint,
@@ -166,14 +169,24 @@ export default function CSVImportModal({
     `Money in ${money(income, currency)}. Money out ${money(expenses, currency)}.`,
   ].filter(Boolean).join(" ");
   useLayoutEffect(() => {
+    const previous = feedback.current,
+      currencyChanged = previous.currency !== currency;
+    previous.currency = currency;
+    // Clear the old consent even if the currency later changes back. The same
+    // feedback event below owns the reminder, rather than competing totals.
+    if (currencyChanged) setConfirmedCurrency(null);
     if (!source || loading) {
       setAnnouncement(null);
       return;
     }
-    const previous = feedback.current,
-      reminder = !!reconfirmation && previous.reset !== reconfirmation.id,
+    let reset = reconfirmation;
+    if (currencyChanged) {
+      reset = { id: ++reconfirmationId.current, text: currencyHint };
+      setReconfirmation(reset);
+    }
+    const reminder = currencyChanged || (!!reset && previous.reset !== reset.id),
       changed = previous.summary !== summary;
-    previous.reset = reconfirmation?.id;
+    previous.reset = reset?.id;
     previous.summary = summary;
     // One live event owns review feedback. Separate error alerts and financial
     // live regions would speak ahead of (and sometimes duplicate) the reminder.
@@ -185,8 +198,8 @@ export default function CSVImportModal({
         text: reminder ? currencyHint : summary,
         polite: !reminder,
       });
-    else if (!reconfirmation) setAnnouncement(null);
-  }, [source, loading, reconfirmation, summary]);
+    else if (!reset) setAnnouncement(null);
+  }, [source, loading, reconfirmation, summary, currency]);
   async function load(
     selected = file.current,
     newEncoding = encoding,
@@ -498,7 +511,7 @@ export default function CSVImportModal({
                 onChange={(e) => {
                   if (e.target.checked) {
                     setReconfirmation(null);
-                    setConfirmed(true);
+                    setConfirmedCurrency(currency);
                   } else resetConfirmation();
                 }}
               />
@@ -746,6 +759,7 @@ export default function CSVImportModal({
                   )
                   .map((t) => t.id),
               ),
+              confirmedCurrency,
             )
           }
         >
