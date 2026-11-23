@@ -12,6 +12,7 @@ import { importCurrencies, dateWarnings, dateOrderError } from "./csv.mjs";
 
 export default function CSVImportModal({
   currency,
+  reviewVersion = 0,
   existing,
   onImport,
   onClose,
@@ -29,7 +30,7 @@ export default function CSVImportModal({
     [skipDuplicates, setSkipDuplicates] = useState(true),
     [included, setIncluded] = useState([]),
     [categoryMapping, setCategoryMapping] = useState({}),
-    [confirmedCurrency, setConfirmedCurrency] = useState(null),
+    [confirmation, setConfirmation] = useState(null),
     [skipInvalid, setSkipInvalid] = useState(false),
     [previewPage, setPreviewPage] = useState(0),
     [reconfirmation, setReconfirmation] = useState(null),
@@ -43,13 +44,13 @@ export default function CSVImportModal({
     fileInput = useRef(null),
     fileFocus = useRef(null),
     reconfirmationId = useRef(0),
-    feedback = useRef({ currency, reset: null, summary: null, id: 0 });
+    feedback = useRef({ currency, reviewVersion, reset: null, summary: null, id: 0 });
   // Consent applies to the currency actually reviewed, not a changing label.
   // Derive this before effects so a cross-tab change cannot render enabled.
-  const confirmed = confirmedCurrency === currency;
+  const confirmed = confirmation?.currency === currency && confirmation?.version === reviewVersion;
   const currencyHint = "Confirm the statement currency to continue.";
   function resetConfirmation(announce = true) {
-    setConfirmedCurrency(null);
+    setConfirmation(null);
     setReconfirmation(announce ? {
       id: ++reconfirmationId.current,
       text: currencyHint,
@@ -170,11 +171,12 @@ export default function CSVImportModal({
   ].filter(Boolean).join(" ");
   useLayoutEffect(() => {
     const previous = feedback.current,
-      currencyChanged = previous.currency !== currency;
+      currencyChanged = previous.currency !== currency || previous.reviewVersion !== reviewVersion;
     previous.currency = currency;
+    previous.reviewVersion = reviewVersion;
     // Clear the old consent even if the currency later changes back. The same
     // feedback event below owns the reminder, rather than competing totals.
-    if (currencyChanged) setConfirmedCurrency(null);
+    if (currencyChanged) setConfirmation(null);
     if (!source || loading) {
       setAnnouncement(null);
       return;
@@ -199,7 +201,7 @@ export default function CSVImportModal({
         polite: !reminder,
       });
     else if (!reset) setAnnouncement(null);
-  }, [source, loading, reconfirmation, summary, currency]);
+  }, [source, loading, reconfirmation, summary, currency, reviewVersion]);
   async function load(
     selected = file.current,
     newEncoding = encoding,
@@ -507,11 +509,14 @@ export default function CSVImportModal({
                 type="checkbox"
                 checked={confirmed}
                 aria-describedby={confirmed ? undefined : "import-confirmation-state"}
-                disabled={!!mismatched.length}
+                // Native disabling blurs the reviewed checkbox on a cross-tab
+                // mismatch. Keep it focusable but prevent changes while blocked.
+                aria-disabled={!!mismatched.length}
                 onChange={(e) => {
+                  if (mismatched.length) return;
                   if (e.target.checked) {
                     setReconfirmation(null);
-                    setConfirmedCurrency(currency);
+                    setConfirmation({ currency, version: reviewVersion });
                   } else resetConfirmation();
                 }}
               />
@@ -759,7 +764,8 @@ export default function CSVImportModal({
                   )
                   .map((t) => t.id),
               ),
-              confirmedCurrency,
+              confirmation?.currency,
+              confirmation?.version,
             )
           }
         >

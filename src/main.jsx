@@ -77,7 +77,6 @@ import {
   STORAGE,
   readState,
   mergeState,
-  withStorageLock,
   ledgerEpoch,
   categoryMoves,
   resetLedgerEpochs,
@@ -90,6 +89,8 @@ import {
 } from "./ledger-actions.mjs";
 import CSVImportModal from "./ImportModal.jsx";
 import LiveMessage from "./LiveMessage.jsx";
+import { queueCurrencyNotice, currencyNoticeText } from "./currency-notices.mjs";
+import { ledgerStorage } from "./persistence.mjs";
 import "./style.css";
 
 const categoryIcons = {
@@ -112,25 +113,16 @@ const navItems = [
   ["budgets", "Budgets", ChartNoAxesCombined],
   ["settings", "Settings", Settings],
 ];
-function initialState() {
-  try {
-    return readState(localStorage.getItem(STORAGE));
-  } catch {
-    return {
-      mode: "personal",
-      personal: emptyLedger(),
-      demo: demoLedger(),
-      recovery: {
-        raw: null,
-        message:
-          "Browser storage is unavailable. Saving is locked. Enable browser storage before continuing.",
-      },
-    };
-  }
+function initialState(snapshot) {
+  const state = readState(snapshot.raw);
+  return snapshot.error ? { ...state, recovery: {
+    ...state.recovery, raw: snapshot.raw, message: snapshot.error,
+  } } : state;
 }
 const DialogFocus = React.createContext(null);
-function App() {
-  const [store, setStore] = useState(initialState),
+function App({ initialSnapshot }) {
+  const [store, setStore] = useState(() => initialState(initialSnapshot)),
+    [storageSnapshot, setStorageSnapshot] = useState(initialSnapshot),
     [page, setPage] = useState("overview"),
     [month, setMonth] = useState(monthKey()),
     [modal, setModalState] = useState(null),
@@ -167,12 +159,14 @@ function App() {
   const downloadAnnouncement = downloadAnnouncements[0];
   const currencyAnnouncement = currencyAnnouncements[0];
   const newestCurrencyAnnouncement = currencyAnnouncements.at(-1);
+  const pendingCurrencyText = currencyNoticeText(currencyAnnouncements);
   const currencyRequestNumber = useRef(0);
+  const publishedCurrencyIds = useRef([]);
   const pendingCurrency = currencySelection?.mode === store.mode
     ? currencySelection.currency
     : null;
   const downloadRequestNumber = useRef(0);
-  const observedRaw = useRef(undefined);
+  const observedSnapshot = useRef(initialSnapshot);
   const notificationStack = useRef(null);
   const mainArea = useRef(null);
   const previousPage = useRef(page);
@@ -244,20 +238,26 @@ function App() {
     const speak = setTimeout(
       () => {
         const combined = newestCurrencyAnnouncement.id !== currencyAnnouncement.id;
-        setCurrencySpeech({
+        const speech = {
           ...currencyAnnouncement,
-          text: combined
-            ? `Currency updated to ${currencyAnnouncement.currency}, then ${newestCurrencyAnnouncement.currency}. Amounts were not converted.`
-            : currencyAnnouncement.text,
+          text: pendingCurrencyText,
           consumed: combined
             ? [currencyAnnouncement.id, newestCurrencyAnnouncement.id]
             : [currencyAnnouncement.id],
-        });
+        };
+        publishedCurrencyIds.current = speech.consumed;
+        setCurrencySpeech(speech);
+        // Keep the combined visible wording after the speech queue drains.
+        // Do not resurrect a dismissed toast or overwrite a newer notice.
+        setNotice((current) => current?.kind === "currency" &&
+          current.currencyRequestId === newestCurrencyAnnouncement.id && current.text !== speech.text
+          ? { ...current, text: speech.text }
+          : current);
       },
       Math.max(250, due - Date.now()),
     );
     return () => clearTimeout(speak);
-  }, [currencyAnnouncement, newestCurrencyAnnouncement, currencySpeech?.id]);
+  }, [currencyAnnouncement, newestCurrencyAnnouncement, currencySpeech?.id, pendingCurrencyText]);
   useEffect(() => {
     if (!currencySpeech) return;
     const advance = setTimeout(() => setCurrencyAnnouncements((queue) =>
@@ -377,24 +377,27 @@ function App() {
     };
   }, []);
   useEffect(() => {
-    const sync = (event) => {
+    let syncSequence = 0;
+    const sync = async (event) => {
       if (
         event?.type === "storage" &&
         event.key !== STORAGE &&
         event.key !== null
       )
         return;
+      const sequence = ++syncSequence;
       try {
-        const raw = localStorage.getItem(STORAGE);
-        if (raw === observedRaw.current) return;
-        observedRaw.current = raw;
-        const incoming = readState(raw);
+        const snapshot = await ledgerStorage.read();
+        if (sequence !== syncSequence) return;
+        const before = observedSnapshot.current;
+        if (snapshot.id === before.id && snapshot.revision <= before.revision && !storeRef.current.recovery) return;
+        const raw = snapshot.raw, incoming = readState(raw);
         const invalidatedModes = [
           ...new Set(
             undoActionsRef.current
               .filter(
                 (action) =>
-                  raw === null ||
+                  snapshot.id !== before.id || raw === null ||
                   incoming.recovery ||
                   action.epoch !== ledgerEpoch(incoming, action.mode),
               )
@@ -415,17 +418,24 @@ function App() {
           });
         }
         if (raw === null) setUndoActions([]);
+        observedSnapshot.current = snapshot;
+        setStorageSnapshot(snapshot);
         setStore((current) => ({ ...incoming, mode: current.mode }));
         setRecoveryDownloadRequested(false);
         setRecoveryExported(false);
-      } catch {}
+      } catch (error) {
+        if (sequence === syncSequence) setStore((current) => ({ ...current,
+          recovery: { raw: observedSnapshot.current.raw, message: error.message },
+        }));
+      }
     };
-    try {
-      observedRaw.current = localStorage.getItem(STORAGE);
-    } catch {}
+    const unsubscribe = ledgerStorage.subscribe(sync);
     window.addEventListener("storage", sync);
     window.addEventListener("focus", sync);
+    sync();
     return () => {
+      ++syncSequence;
+      unsubscribe();
       window.removeEventListener("storage", sync);
       window.removeEventListener("focus", sync);
     };
@@ -506,11 +516,11 @@ function App() {
   async function persist(next, options = {}) {
     const base = options.baseOverride || store;
     try {
-      const write = () => {
-        const raw = localStorage.getItem(STORAGE);
+      const snapshot = await ledgerStorage.mutate((snapshot) => {
+        const raw = snapshot.raw;
         const latest = raw
           ? readState(raw)
-          : observedRaw.current === null
+          : observedSnapshot.current.raw === null
             ? base
             : resetLedgerEpochs({
                 mode: base.mode,
@@ -536,17 +546,29 @@ function App() {
             );
           }
           merged = options.mutateLatest
-            ? mergeState(latest, options.mutateLatest(latest), latest, options)
+            ? mergeState(latest, options.mutateLatest(latest, snapshot), latest, options)
             : mergeState(base, next, latest, options);
         }
-        const serialized = JSON.stringify(merged);
-        localStorage.setItem(STORAGE, serialized);
-        observedRaw.current = serialized;
-        setStore(merged);
-        return merged;
-      };
-      return await withStorageLock(write);
+        return JSON.stringify(merged);
+      });
+      const saved = readState(snapshot.raw), before = observedSnapshot.current;
+      if (snapshot.id !== before.id || snapshot.revision >= before.revision) {
+        observedSnapshot.current = snapshot;
+        setStorageSnapshot(snapshot);
+        setStore(saved);
+      }
+      return saved;
     } catch (e) {
+      // A rejected draft can have missed both the data and review-token signal.
+      // Resync from the authoritative store, never from a cached legacy mirror.
+      try {
+        const snapshot = await ledgerStorage.read(), before = observedSnapshot.current;
+        if (snapshot.id !== before.id || snapshot.revision >= before.revision) {
+          observedSnapshot.current = snapshot;
+          setStorageSnapshot(snapshot);
+          setStore((current) => ({ ...readState(snapshot.raw), mode: current.mode }));
+        }
+      } catch {}
       notify(
         e instanceof DOMException
           ? "Could not save. Browser storage may be full or disabled. Export a backup before leaving."
@@ -572,7 +594,7 @@ function App() {
     const current = storeRef.current;
     return persist(current, {
       baseOverride: current,
-      mutateLatest: (latest) => {
+      mutateLatest: (latest, snapshot) => {
         // Check inside the shared write lock, not just in the storage event:
         // that event may still be queued when an old Undo is activated.
         try {
@@ -584,7 +606,7 @@ function App() {
         return {
           ...latest,
           mode: current.mode,
-          [mode]: mutation(latest[mode], latest),
+          [mode]: mutation(latest[mode], latest, snapshot),
         };
       },
     });
@@ -1400,9 +1422,9 @@ function App() {
                           }));
                           if (!saved) return;
                           const text = `Currency updated to ${currency}. Amounts were not converted.`;
-                          setNotice({ text, error: false, kind: "currency" });
-                          // Preserve the in-flight update, but replace obsolete
-                          // pending changes rather than narrating a burst's history.
+                          setNotice({ text, error: false, kind: "currency", currencyRequestId: id });
+                          // Only unpublished changes form the next first/newest
+                          // burst; a recent spoken head is not a new first change.
                           const announcement = {
                             id,
                             currency,
@@ -1410,7 +1432,7 @@ function App() {
                             text,
                           };
                           setCurrencyAnnouncements((queue) =>
-                            queue.length ? [queue[0], announcement] : [announcement],
+                            queueCurrencyNotice(queue, announcement, publishedCurrencyIds.current),
                           );
                         } finally {
                           setCurrencySelection((selection) =>
@@ -1579,7 +1601,7 @@ function App() {
                     Request {notice.requestNumber}
                   </span>
                 )}
-                {notice.text}
+                {notice.kind === "currency" && pendingCurrencyText ? pendingCurrencyText : notice.text}
               </span>
               <button
                 aria-label="Dismiss notification"
@@ -1714,18 +1736,20 @@ function App() {
           <ImportModal
             key={modal.id}
             currency={ledger.currency}
+            reviewVersion={storageSnapshot.reviewVersions[store.mode]}
             existing={ledger.transactions}
             categoryNames={categoryNames}
             onClose={() => setModal(null)}
-            onImport={async (transactions, duplicateOverrides, reviewedCurrency) => {
+            onImport={async (transactions, duplicateOverrides, reviewedCurrency, reviewedVersion) => {
               const mode = store.mode;
               if (
-                await mutateLatestLedger(mode, (target, latest) => {
+                await mutateLatestLedger(mode, (target, latest, snapshot) => {
                   // Resync the review even when its storage event is still
                   // queued. The guarded append below leaves storage untouched.
                   if (target.currency !== reviewedCurrency)
                     setStore({ ...latest, mode: storeRef.current.mode });
-                  return appendConfirmedImport(target, transactions, reviewedCurrency, duplicateOverrides);
+                  return appendConfirmedImport(target, transactions, reviewedCurrency, duplicateOverrides,
+                    { reviewed: reviewedVersion, current: snapshot.reviewVersions[mode] });
                 })
               ) {
                 if (transactions.length)
@@ -2966,4 +2990,8 @@ function BudgetModal({
 function ImportModal(props) {
   return <CSVImportModal {...props} Modal={Modal} />;
 }
-createRoot(document.getElementById("root")).render(<App />);
+const root = createRoot(document.getElementById("root"));
+ledgerStorage.initialize().then(
+  (snapshot) => root.render(<App initialSnapshot={snapshot} />),
+  (error) => root.render(<App initialSnapshot={ledgerStorage.unavailableSnapshot(error)} />),
+);

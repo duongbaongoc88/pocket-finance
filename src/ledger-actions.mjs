@@ -79,8 +79,10 @@ export function appendConfirmedImport(
   imported,
   reviewedCurrency,
   duplicateOverrides = new Set(),
+  currencyReview = null,
 ) {
-  if (reviewedCurrency !== ledger.currency)
+  if (reviewedCurrency !== ledger.currency ||
+      (currencyReview && currencyReview.reviewed !== currencyReview.current))
     throw new Error(
       "The ledger currency changed. Confirm the statement currency again before importing; nothing was imported.",
     );
