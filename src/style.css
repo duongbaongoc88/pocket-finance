@@ -3170,12 +3170,16 @@ textarea {
   }
 }
 @media screen {
+  :root {
+    --transaction-landing-height: 112px;
+    --transaction-nav-height: 0px;
+  }
   .app-shell {
     height: 100vh;
     height: 100dvh;
     min-height: 0;
     display: grid;
-    grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-template-rows: minmax(0, 1fr) auto auto auto;
     overflow: hidden;
   }
   .main-area {
@@ -3188,8 +3192,85 @@ textarea {
     overscroll-behavior-y: contain;
     scrollbar-gutter: stable;
   }
+  .notification-stack {
+    /* Feedback must never consume the ledger's entire short-screen scrollport.
+       Long notices and expanded Undo history remain scrollable above the footer. */
+    max-height: min(35dvh, max(52px, calc(100dvh - var(--transaction-nav-height) - var(--transaction-landing-height) - 120px)));
+    overflow-y: auto;
+    scroll-padding-block: 4px;
+  }
+  .notification-stack .undo-action-list {
+    /* One scroll owner: never squeeze Undo below its history toggle. */
+    flex: 0 0 auto;
+    overflow: visible;
+  }
   .mobile-nav {
-    grid-row: 3;
+    grid-row: 4;
     position: static;
+  }
+  /* A permanent footer, not a timed click shield. The ledger's scrollport,
+     notifications and navigation end outside the transaction action footprint. */
+  .transaction-landing {
+    grid-row: 3;
+    margin-left: var(--sidebar);
+    height: var(--transaction-landing-height);
+    padding: 16px 26px;
+    min-width: 0;
+  }
+  .modal.transaction-modal[open] {
+    display: flex;
+    flex-direction: column;
+    inset-inline: var(--sidebar) 0;
+    inset-block: auto var(--transaction-nav-height);
+    margin-block: 0;
+    max-width: min(470px, calc(100vw - var(--sidebar) - 32px));
+    max-height: calc(100dvh - var(--transaction-nav-height) - 16px);
+    overflow: hidden;
+  }
+  .transaction-modal > .modal-heading,
+  .transaction-modal > .modal-description {
+    flex-shrink: 0;
+  }
+  .transaction-modal form {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .transaction-modal .transaction-fields {
+    /* Keep native disabled-fieldset semantics without its anonymous content
+       box imposing an intrinsic height on the separately scrolling editor. */
+    display: contents;
+  }
+  .transaction-editor-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 4px;
+    margin: -4px;
+    scroll-padding-block: 8px;
+  }
+  .transaction-modal .transaction-actions {
+    flex-shrink: 0;
+    margin-top: 16px;
+    padding-top: 12px;
+  }
+  @media (max-width: 760px) {
+    :root {
+      --transaction-landing-height: 160px;
+      --transaction-nav-height: calc(65px + env(safe-area-inset-bottom));
+    }
+    .transaction-landing {
+      padding: 16px 20px;
+    }
+  }
+  @media (min-width: 500px) and (max-width: 760px) {
+    :root {
+      /* At this width all three actions fit in one row, including landscape. */
+      --transaction-landing-height: 112px;
+    }
+    .transaction-modal .transaction-actions {
+      flex-wrap: nowrap;
+    }
   }
 }

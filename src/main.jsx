@@ -178,7 +178,6 @@ function App({ initialSnapshot }) {
   const undoFocusRestore = useRef(null);
   const undoPending = useRef(false);
   const deletePending = useRef(new Set());
-  const dialogPointerSequence = useRef(null);
   const returnedActivation = useRef(null);
   const storeRef = useRef(store);
   const undoActionsRef = useRef(undoActions);
@@ -186,7 +185,6 @@ function App({ initialSnapshot }) {
     modalGeneration = useRef(0);
   function setModal(next) {
     if (next) {
-      dialogPointerSequence.current = null;
       returnedActivation.current = null;
       if (!document.activeElement?.closest("dialog"))
         modalFocus.current = document.activeElement;
@@ -274,7 +272,7 @@ function App({ initialSnapshot }) {
   // Undo belongs to this page session, not a countdown. Checking another tab
   // or app must not silently discard the chance to restore a transaction.
   useLayoutEffect(() => {
-    if (undoList.current) undoList.current.scrollTop = 0;
+    if (notificationStack.current) notificationStack.current.scrollTop = 0;
   }, [latestUndoId, undoExpanded]);
   useEffect(() => {
     setUndoExpanded(false);
@@ -490,7 +488,7 @@ function App({ initialSnapshot }) {
     setUndoActions((current) => current.filter((action) => action.id !== id));
   }
   function revealUndoFocus(target) {
-    const list = undoList.current;
+    const list = notificationStack.current;
     if (!(target instanceof HTMLElement) || !list?.contains(target)) return;
     const viewport = list.getBoundingClientRect();
     const row =
@@ -507,20 +505,6 @@ function App({ initialSnapshot }) {
   }
   function editTransaction(transaction) {
     setModal({ type: "transaction", transaction });
-  }
-  function guardDialogRepeat(event) {
-    const guard = dialogPointerSequence.current;
-    // Native multi-clicks can finish slowly. A tiny near-point fallback also
-    // catches pointer jitter that Chrome reports as a separate single click,
-    // without swallowing a deliberate row click farther away or a new modal.
-    const jitteredTail = guard && event.detail === 1 &&
-      performance.now() < guard.until &&
-      Math.hypot(event.clientX - guard.x, event.clientY - guard.y) <= 4;
-    // Cancel mousedown too, before a swallowed tail can steal returned focus.
-    if (guard && (event.detail > 1 || jitteredTail)) {
-      event.preventDefault();
-      event.stopPropagation();
-    } else if (event.type === "click") dialogPointerSequence.current = null;
   }
   async function persist(next, options = {}) {
     const base = options.baseOverride || store;
@@ -637,7 +621,7 @@ function App({ initialSnapshot }) {
     d.setMonth(d.getMonth() + n);
     setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
   }
-  async function saveTransaction(t, original, { another = false, openedEpoch, enteredCurrency, pointerSubmit = false } = {}) {
+  async function saveTransaction(t, original, { another = false, openedEpoch, enteredCurrency } = {}) {
     // Legacy imported rows acquire their pre-edit identity before fields change.
     if (original && (original.reference || original.importSource))
       t = withImportSource(t, original);
@@ -687,8 +671,6 @@ function App({ initialSnapshot }) {
       // owns this success feedback until it closes or the next submit begins.
       if (another) setNotice(null);
       else {
-        dialogPointerSequence.current = pointerSubmit
-          ? { ...pointerSubmit, until: performance.now() + 350 } : null;
         // Coalesce a rapid second Enter on the control receiving focus back.
         // Other controls, navigation and pointer activation stay available.
         returnedActivation.current = {
@@ -701,19 +683,17 @@ function App({ initialSnapshot }) {
       return { epoch, message: feedback };
     }
   }
-  async function removeTransaction(id, original, event) {
-    const pointer = event?.detail > 0
-      ? { x: event.clientX, y: event.clientY } : null;
+  async function removeTransaction(id, original) {
     const operation = `${store.mode}:${id}`;
     if (deletePending.current.has(operation)) return;
     deletePending.current.add(operation);
     try {
-      return await removeTransactionOnce(id, original, pointer);
+      return await removeTransactionOnce(id, original);
     } finally {
       deletePending.current.delete(operation);
     }
   }
-  async function removeTransactionOnce(id, original, pointer) {
+  async function removeTransactionOnce(id, original) {
     const mode = store.mode,
       reviewed = original || ledger.transactions.find((t) => t.id === id) || { id };
     let deleted, originalIds, staleReview = false;
@@ -746,9 +726,6 @@ function App({ initialSnapshot }) {
       // committed ledger, not the epoch captured by this pending handler.
       const categoryCheckpoint = categoryMoves(saved, mode).length,
         deletedEpoch = ledgerEpoch(saved, mode);
-      // Consume the trailing activation after this editor closes.
-      dialogPointerSequence.current = pointer
-        ? { ...pointer, until: performance.now() + 350 } : null;
       setModal(null);
       notify("Transaction deleted", false, {
         label: "Undo",
@@ -872,10 +849,7 @@ function App({ initialSnapshot }) {
     <DialogFocus.Provider value={{ focus: modalFocus, notice }}>
       <div
         className="app-shell"
-        onMouseDownCapture={guardDialogRepeat}
-        onClickCapture={guardDialogRepeat}
         onKeyDownCapture={(event) => {
-          dialogPointerSequence.current = null;
           if (event.key !== "Enter") {
             returnedActivation.current = null;
             return;
@@ -1620,12 +1594,6 @@ function App({ initialSnapshot }) {
               </div>
             )}
           </main>
-          <footer className="page-footer">
-            <span>
-              pocket. <span>A little clarity goes a long way.</span>
-            </span>
-            <span>Made for your everyday.</span>
-          </footer>
         </div>
         <section
           className="notification-stack"
@@ -1736,6 +1704,16 @@ function App({ initialSnapshot }) {
             </div>
           )}
         </section>
+        {/* Transaction actions sit over this permanent, noninteractive footer.
+            Closing an editor never exposes a row, Undo or navigation under Save.
+            Preserve returned focus when a following pointer down lands here. */}
+        <footer className="page-footer transaction-landing"
+          onMouseDown={(event) => event.preventDefault()}>
+          <span>
+            pocket. <span>A little clarity goes a long way.</span>
+          </span>
+          <span>Made for your everyday.</span>
+        </footer>
         <nav className="mobile-nav" aria-label="Mobile navigation">
           {navItems.map(([key, label, Icon]) => (
             <button
@@ -2416,8 +2394,9 @@ function dialogControls(dialog) {
       getComputedStyle(control).visibility === "visible",
   );
 }
-function Modal({ title, children, onClose, wide = false, dirty = false, busy = false, onFocus, announcement, initialFocus }) {
+function Modal({ title, children, onClose, wide = false, dirty = false, busy = false, onFocus, announcement, initialFocus, className = "" }) {
   const ref = useRef();
+  const backdropPress = useRef(false);
   const context = React.useContext(DialogFocus);
   const focusTarget = context?.focus.current,
     feedback = context?.notice,
@@ -2454,14 +2433,17 @@ function Modal({ title, children, onClose, wide = false, dirty = false, busy = f
   useEffect(() => {
     if (feedback?.error) feedbackRef.current?.focus();
   }, [feedback]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const d = ref.current;
     const opener = focusTarget || document.activeElement;
     d.showModal();
     initialFocus?.current?.focus();
     return () => {
       d.close();
-      setTimeout(() => {
+      // Finish the commit (including removed rows), then restore focus before
+      // the browser can dispatch the next pointer/keyboard task. A timer can
+      // leave BODY focused when a fast trailing click arrives after unmount.
+      queueMicrotask(() => {
         if (document.querySelector("dialog[open]")) return;
         const candidates = [
           context?.focus.current,
@@ -2481,7 +2463,7 @@ function Modal({ title, children, onClose, wide = false, dirty = false, busy = f
           target.focus();
           if (document.activeElement === target) break;
         }
-      }, 0);
+      });
     };
   }, []);
   useEffect(() => {
@@ -2497,8 +2479,16 @@ function Modal({ title, children, onClose, wide = false, dirty = false, busy = f
   return (
     <dialog
       ref={ref}
-      className={`modal ${wide ? "wide" : ""}`}
+      className={`modal ${wide ? "wide" : ""} ${className}`}
       onFocus={onFocus}
+      onPointerDownCapture={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        backdropPress.current = e.target === e.currentTarget && (
+          e.clientX < r.left || e.clientX > r.right ||
+          e.clientY < r.top || e.clientY > r.bottom
+        );
+      }}
+      onPointerCancel={() => { backdropPress.current = false; }}
       onKeyDown={(e) => {
         if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
         const dialog = ref.current;
@@ -2534,7 +2524,11 @@ function Modal({ title, children, onClose, wide = false, dirty = false, busy = f
         if (e.target === e.currentTarget && !e.currentTarget.open) onClose();
       }}
       onClick={(e) => {
-        if (e.target === ref.current) {
+        // A resize or text-selection drag can finish outside and produce a
+        // DIALOG click. Only a gesture that also started on the backdrop closes.
+        const startedOnBackdrop = backdropPress.current;
+        backdropPress.current = false;
+        if (startedOnBackdrop && e.target === ref.current) {
           const r = ref.current.getBoundingClientRect();
           if (
             e.clientX < r.left ||
@@ -2627,7 +2621,6 @@ function TransactionModal({
   const original = useRef(transaction),
     initial = useRef(form),
     submission = useRef({ pending: false, completed: null }),
-    submitPointer = useRef(null),
     amountInput = useRef(null),
     draftEpoch = useRef(epoch),
     remembered = useRef({ [form.type]: form.category });
@@ -2662,8 +2655,6 @@ function TransactionModal({
       : signedAmount;
   async function submit(e) {
     e.preventDefault();
-    const pointerSubmit = submitPointer.current;
-    submitPointer.current = null;
     // Claim synchronously; two activations can arrive before React renders
     // disabled controls. A committed draft also stays consumed after await.
     // After repeat-add focuses Amount, repeats must not validate the
@@ -2727,7 +2718,7 @@ function TransactionModal({
           note: form.note.trim(),
         },
         original.current,
-        { another, openedEpoch: draftEpoch.current, enteredCurrency: amountCurrency, pointerSubmit },
+        { another, openedEpoch: draftEpoch.current, enteredCurrency: amountCurrency },
       );
       if (saved) submission.current.completed = form.id;
       if (saved && another) {
@@ -2755,6 +2746,7 @@ function TransactionModal({
       // A new draft needs a fresh native scroll viewport; pending scrolling
       // from the consumed form must not move its newly focused Amount.
       key={form.id}
+      className="transaction-modal"
       initialFocus={amountInput}
       title={transaction ? "Transaction details" : "A new little detail"}
       onClose={onClose}
@@ -2770,193 +2762,187 @@ function TransactionModal({
       <form
         onSubmit={submit}
         aria-busy={saving}
-        onKeyDownCapture={() => { submitPointer.current = null; }}
-        onClickCapture={(event) => {
-          if (!event.target.closest('button[type="submit"]')) return;
-          submitPointer.current = event.detail > 0
-            ? { x: event.clientX, y: event.clientY } : null;
-        }}
         noValidate
       >
         <fieldset className="transaction-fields" disabled={saving}>
-          <div className="type-toggle">
-            {["expense", "income"].map((type) => (
-              <button
-                key={type}
-                type="button"
-                className={form.type === type ? "selected" : ""}
-                aria-pressed={form.type === type}
-                onClick={() => {
-                  setForm({
-                    ...form,
-                    type,
-                    category:
-                      ((remembered.current[form.type] = form.category),
-                      defaultForType(type)),
-                  });
-                  setError((current) => ({ ...current, amount: undefined }));
-                }}
-              >
-                {type === "income" ? (
-                  <ArrowDownLeft aria-hidden="true" size={17} />
-                ) : (
-                  <ArrowUpRight aria-hidden="true" size={17} />
-                )}{" "}
-                {type === "income" ? "Income" : "Expense"}
-              </button>
-            ))}
-          </div>
-          <label className="field">
-            Amount ({amountCurrency})
-            <input
-              ref={amountInput}
-              type="text"
-              inputMode="decimal"
-              min={amountCurrency === "VND" ? "1" : "0.01"}
-              max="1000000000000000"
-              step={amountCurrency === "VND" ? "1" : "0.01"}
-              placeholder="0"
-              required
-              value={form.amount}
-              aria-invalid={!!error.amount}
-              aria-describedby={error.amount ? "amount-error" : undefined}
-              onChange={(e) => change("amount", e.target.value)}
-            />
-            {error.amount && (
-              <span id="amount-error" className="error-text">
-                {error.amount}
-              </span>
-            )}
-            <span className="helper">
-              {amountCurrency === "VND"
-                ? "Whole đồng; 1,500,000 or 1.500.000 both work."
-                : "Use a dot for decimals, e.g. 1,234.56."}
-              {form.type === "expense"
-                ? " Enter the amount with or without a minus sign."
-                : " Enter a positive income amount; a leading + is optional."}
-              {!(form.type === "expense" && hasLeadingPlus(form.amount)) &&
-              amount > 0 &&
-              (amountCurrency !== "VND" || Number.isInteger(amount))
-                ? ` ${money(amount, amountCurrency)}`
-                : ""}
-            </span>
-          </label>
-          {currencyChanged && (
-            <div className="alert error">
-              <p id="draft-currency-warning" role="alert">
-                Your draft amount is in {amountCurrency}. The ledger now uses {currency}.
-                Review the amount before confirming; it will not be converted.
-              </p>
-              <button
-                type="button"
-                className="secondary"
-                aria-describedby="draft-currency-warning"
-                onClick={() => {
-                  // Move focus before removing the confirmation control.
-                  amountInput.current?.focus();
-                  setAmountCurrency(currency);
-                  setError((current) => ({ ...current, amount: undefined }));
-                }}
-              >
-                Confirm amount in {currency}
-              </button>
+          <div className="transaction-editor-body">
+            <div className="type-toggle">
+              {["expense", "income"].map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  className={form.type === type ? "selected" : ""}
+                  aria-pressed={form.type === type}
+                  onClick={() => {
+                    setForm({
+                      ...form,
+                      type,
+                      category:
+                        ((remembered.current[form.type] = form.category),
+                        defaultForType(type)),
+                    });
+                    setError((current) => ({ ...current, amount: undefined }));
+                  }}
+                >
+                  {type === "income" ? (
+                    <ArrowDownLeft aria-hidden="true" size={17} />
+                  ) : (
+                    <ArrowUpRight aria-hidden="true" size={17} />
+                  )}{" "}
+                  {type === "income" ? "Income" : "Expense"}
+                </button>
+              ))}
             </div>
-          )}
-          {saveNotice && (
-            <p className="alert transaction-save-feedback">{saveNotice.text}</p>
-          )}
-          <label className="field">
-            Description
-            <input
-              placeholder={
-                form.type === "income"
-                  ? "e.g. Monthly salary"
-                  : "e.g. Coffee with a friend"
-              }
-              required
-              maxLength="120"
-              value={form.description}
-              aria-invalid={!!error.description}
-              aria-describedby={
-                error.description ? "description-error" : undefined
-              }
-              onChange={(e) => change("description", e.target.value)}
-            />
-            {error.description && (
-              <span id="description-error" className="error-text">
-                {error.description}
-              </span>
-            )}
-          </label>
-          <div className="form-grid">
             <label className="field">
-              Category
-              <select
-                value={categoryAvailable ? form.category : ""}
-                aria-invalid={!categoryAvailable || !!error.category}
-                aria-describedby={
-                  !categoryAvailable || error.category
-                    ? "category-error"
-                    : undefined
+              Amount ({amountCurrency})
+              <input
+                ref={amountInput}
+                type="text"
+                inputMode="decimal"
+                min={amountCurrency === "VND" ? "1" : "0.01"}
+                max="1000000000000000"
+                step={amountCurrency === "VND" ? "1" : "0.01"}
+                placeholder="0"
+                required
+                value={form.amount}
+                aria-invalid={!!error.amount}
+                aria-describedby={error.amount ? "amount-error" : undefined}
+                onChange={(e) => change("amount", e.target.value)}
+              />
+              {error.amount && (
+                <span id="amount-error" className="error-text">
+                  {error.amount}
+                </span>
+              )}
+              <span className="helper">
+                {amountCurrency === "VND"
+                  ? "Whole đồng; 1,500,000 or 1.500.000 both work."
+                  : "Use a dot for decimals, e.g. 1,234.56."}
+                {form.type === "expense"
+                  ? " Enter the amount with or without a minus sign."
+                  : " Enter a positive income amount; a leading + is optional."}
+                {!(form.type === "expense" && hasLeadingPlus(form.amount)) &&
+                amount > 0 &&
+                (amountCurrency !== "VND" || Number.isInteger(amount))
+                  ? ` ${money(amount, amountCurrency)}`
+                  : ""}
+              </span>
+            </label>
+            {currencyChanged && (
+              <div className="alert error">
+                <p id="draft-currency-warning" role="alert">
+                  Your draft amount is in {amountCurrency}. The ledger now uses {currency}.
+                  Review the amount before confirming; it will not be converted.
+                </p>
+                <button
+                  type="button"
+                  className="secondary"
+                  aria-describedby="draft-currency-warning"
+                  onClick={() => {
+                    // Move focus before removing the confirmation control.
+                    amountInput.current?.focus();
+                    setAmountCurrency(currency);
+                    setError((current) => ({ ...current, amount: undefined }));
+                  }}
+                >
+                  Confirm amount in {currency}
+                </button>
+              </div>
+            )}
+            {saveNotice && (
+              <p className="alert transaction-save-feedback">{saveNotice.text}</p>
+            )}
+            <label className="field">
+              Description
+              <input
+                placeholder={
+                  form.type === "income"
+                    ? "e.g. Monthly salary"
+                    : "e.g. Coffee with a friend"
                 }
-                onChange={(e) => {
-                  change("category", e.target.value);
-                  setError((current) => ({ ...current, category: undefined }));
-                }}
-              >
-                {!categoryAvailable && (
-                  <option value="" disabled>
-                    Choose a current category
-                  </option>
-                )}
-                {categoryOptions[form.type].map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </select>
-              {(!categoryAvailable || error.category) && (
-                <span id="category-error" className="error-text" role="alert">
-                  {error.category ||
-                    `“${form.category}” was removed or changed in another tab. Choose a current category; your draft is kept.`}
+                required
+                maxLength="120"
+                value={form.description}
+                aria-invalid={!!error.description}
+                aria-describedby={
+                  error.description ? "description-error" : undefined
+                }
+                onChange={(e) => change("description", e.target.value)}
+              />
+              {error.description && (
+                <span id="description-error" className="error-text">
+                  {error.description}
                 </span>
               )}
             </label>
+            <div className="form-grid">
+              <label className="field">
+                Category
+                <select
+                  value={categoryAvailable ? form.category : ""}
+                  aria-invalid={!categoryAvailable || !!error.category}
+                  aria-describedby={
+                    !categoryAvailable || error.category
+                      ? "category-error"
+                      : undefined
+                  }
+                  onChange={(e) => {
+                    change("category", e.target.value);
+                    setError((current) => ({ ...current, category: undefined }));
+                  }}
+                >
+                  {!categoryAvailable && (
+                    <option value="" disabled>
+                      Choose a current category
+                    </option>
+                  )}
+                  {categoryOptions[form.type].map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+                {(!categoryAvailable || error.category) && (
+                  <span id="category-error" className="error-text" role="alert">
+                    {error.category ||
+                      `“${form.category}” was removed or changed in another tab. Choose a current category; your draft is kept.`}
+                  </span>
+                )}
+              </label>
+              <label className="field">
+                Date
+                <input
+                  type="date"
+                  required
+                  min="1900-01-01"
+                  max="2200-12-31"
+                  value={form.date}
+                  aria-invalid={!!error.date}
+                  aria-describedby={error.date ? "date-error" : undefined}
+                  onChange={(e) => change("date", e.target.value)}
+                />
+                {error.date && (
+                  <span id="date-error" className="error-text">
+                    {error.date}
+                  </span>
+                )}
+              </label>
+            </div>
             <label className="field">
-              Date
-              <input
-                type="date"
-                required
-                min="1900-01-01"
-                max="2200-12-31"
-                value={form.date}
-                aria-invalid={!!error.date}
-                aria-describedby={error.date ? "date-error" : undefined}
-                onChange={(e) => change("date", e.target.value)}
+              Note <span className="optional">optional</span>
+              <textarea
+                maxLength="500"
+                rows="2"
+                placeholder="Anything you’d like to remember?"
+                value={form.note}
+                onChange={(e) => change("note", e.target.value)}
               />
-              {error.date && (
-                <span id="date-error" className="error-text">
-                  {error.date}
-                </span>
-              )}
             </label>
           </div>
-          <label className="field">
-            Note <span className="optional">optional</span>
-            <textarea
-              maxLength="500"
-              rows="2"
-              placeholder="Anything you’d like to remember?"
-              value={form.note}
-              onChange={(e) => change("note", e.target.value)}
-            />
-          </label>
-          <div className="modal-actions">
+          <div className="modal-actions transaction-actions">
             {transaction ? (
               <button
                 type="button"
                 className="danger-button"
-                onClick={(event) =>
-                  onDelete(transaction.id, original.current, event)
-                }
+                onClick={() => onDelete(transaction.id, original.current)}
               >
                 <Trash2 aria-hidden="true" size={16} />
                 Delete
@@ -2971,7 +2957,8 @@ function TransactionModal({
               {saving ? "Saving…" : transaction ? "Save changes" : "Add transaction"}
             </button>
             {!transaction && (
-              <button className="secondary" type="submit" value="another">
+              <button className="secondary" type="submit" value="another"
+                onMouseDown={(event) => event.preventDefault()}>
                 Save and add another
               </button>
             )}
