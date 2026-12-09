@@ -266,7 +266,7 @@ export function mergeState(
   base,
   next,
   latest,
-  { replaceMode, categoryMove } = {},
+  { replaceMode, categoryMove, categoryUndo } = {},
 ) {
   if (base.recovery || latest.recovery)
     throw new Error(
@@ -316,6 +316,19 @@ export function mergeState(
       ...categoryMoves(latest, next.mode),
       { from, to },
     ];
+  }
+  if (categoryUndo) {
+    const mode = categoryUndo.mode;
+    if (!modes.includes(mode)) conflict();
+    const moves = categoryMoves(latest, mode);
+    if (!equal(moves, categoryUndo.expectedMoves)) conflict();
+    result.categoryMoves[mode] = categoryUndo.previousMoves;
+    // The normal three-way category union appends additions. An Undo must put
+    // the restored name back in its reviewed position (also the Add default),
+    // while retaining any unrelated categories the canonical mutation kept.
+    const ordered = categoryList(next[mode]);
+    if (!equal([...ordered].sort(), [...categoryList(result[mode])].sort())) conflict();
+    result[mode].categories = ordered;
   }
   return result;
 }

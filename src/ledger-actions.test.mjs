@@ -95,7 +95,7 @@ test("stale Save rejects missing or changed reviewed rows without overwriting re
   for (const transactions of [[], [{ ...reviewed, amount: 11 }]]) {
     const current = ledger(transactions), before = structuredClone(current);
     assert.throws(() => replaceReviewedTransaction(current, reviewed, draft),
-      /changed or was deleted.*Reopen it before saving/);
+      /changed or was deleted.*Your draft is kept/);
     assert.deepEqual(current, before);
   }
 });

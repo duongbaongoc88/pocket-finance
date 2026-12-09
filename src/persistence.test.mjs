@@ -4,7 +4,8 @@ import { IDBFactory } from "fake-indexeddb";
 import { createLedgerStorage, FORMAT } from "./persistence.mjs";
 import { emptyLedger, categoryList } from "./finance.mjs";
 import { STORAGE, readState, mergeState, resetLedgerEpochs, ledgerEpoch, assertLedgerEpoch } from "./storage.mjs";
-import { appendConfirmedImport, removeReviewedTransaction, appendNewTransaction, replaceReviewedTransaction, assertTransactionCurrency, restoreDeletedTransaction } from "./ledger-actions.mjs";
+import { appendConfirmedImport, removeReviewedTransaction, appendNewTransaction, replaceReviewedTransaction, assertTransactionCurrency, assertNewTransactionReview, restoreDeletedTransaction } from "./ledger-actions.mjs";
+import { assertCategoryReview, changeCategory } from "./categories.mjs";
 
 const row = (id) => ({ id, date: "2026-11-21", type: "expense", amount: 125,
   description: id, category: "Other", note: "" });
@@ -21,6 +22,32 @@ function setup(raw = JSON.stringify(state(), null, 2), indexedDB = new IDBFactor
   return { raw, environment, values, a: createLedgerStorage(environment),
     b: createLedgerStorage(environment), c: createLedgerStorage(environment) };
 }
+
+test("category delete queued behind an identical or changed restore refuses the old review without a storage signal", async () => {
+  for (const identical of [true, false]) {
+    const initial = state();
+    initial.personal.transactions[0].category = "Food & drinks";
+    const f = setup(JSON.stringify(initial));
+    const opened = readState((await f.a.initialize()).raw), mode = "personal";
+    const proposed = changeCategory(opened[mode], "Food & drinks", "Shopping", { remove: true });
+    const restoring = f.b.mutate((snapshot) => {
+      const latest = readState(snapshot.raw), replacement = identical ? latest[mode] : {
+        ...latest[mode], transactions: [{ ...row("restored food"), amount: 125000, category: "Food & drinks" }],
+      };
+      return JSON.stringify(mergeState(latest, { ...latest, [mode]: replacement }, latest, { replaceMode: mode }));
+    });
+    const deleting = f.a.mutate((snapshot) => {
+      const latest = readState(snapshot.raw);
+      assertCategoryReview(latest[mode], opened[mode], ledgerEpoch(latest, mode), ledgerEpoch(opened, mode));
+      return JSON.stringify(mergeState(latest, { ...latest, [mode]: proposed }, latest,
+        { categoryMove: { from: "Food & drinks", to: "Shopping" } }));
+    });
+    const rejected = assert.rejects(deleting, /Cancel and review.*Nothing was changed/);
+    const restored = await restoring;
+    await rejected;
+    assert.deepEqual(await f.b.read(), restored);
+  }
+});
 
 test("migration preserves exact legacy bytes, both ledgers, epochs and history", async () => {
   const f = setup(), migrated = await f.a.initialize();
@@ -222,7 +249,7 @@ test("notification failure after commit never loses or misreports the saved tran
   assert.equal(readState(saved.raw).personal.transactions.length, 2);
 });
 
-test("first Add queued after restore/reset appends to canonical data without a stale cache refresh", async () => {
+test("first Add queued after restore/reset refuses a stale draft; explicit current-epoch review allows one append", async () => {
   for (const mode of ["personal", "demo"]) for (const cleared of [false, true]) {
     const f = setup(), opened = readState((await f.a.initialize()).raw),
       openedEpoch = ledgerEpoch(opened, mode), incoming = row("fresh-add");
@@ -238,11 +265,21 @@ test("first Add queued after restore/reset appends to canonical data without a s
     // submit, not the retry which used to succeed after a rejected merge.
     const adding = f.a.mutate((snapshot) => {
       const latest = readState(snapshot.raw);
+      assertNewTransactionReview(ledgerEpoch(latest, mode), openedEpoch);
       return JSON.stringify(mergeState(latest, { ...latest, mode,
         [mode]: appendNewTransaction(latest[mode], incoming, opened[mode].currency) }, latest));
     });
-    const restoredSnapshot = await restore, savedSnapshot = await adding,
-      restored = readState(restoredSnapshot.raw), saved = readState(savedSnapshot.raw),
+    const rejection = assert.rejects(adding, /Review and confirm.*draft is kept/);
+    const restoredSnapshot = await restore;
+    await rejection;
+    assert.deepEqual(await f.b.read(), restoredSnapshot);
+    const confirmedEpoch = ledgerEpoch(readState(restoredSnapshot.raw), mode);
+    const savedSnapshot = await f.a.mutate((snapshot) => {
+      const latest = readState(snapshot.raw);
+      assertNewTransactionReview(ledgerEpoch(latest, mode), confirmedEpoch);
+      return JSON.stringify({ ...latest, [mode]: appendNewTransaction(latest[mode], incoming, opened[mode].currency) });
+    });
+    const restored = readState(restoredSnapshot.raw), saved = readState(savedSnapshot.raw),
       otherMode = mode === "personal" ? "demo" : "personal";
     assert.deepEqual(saved[mode], { ...restored[mode],
       transactions: [...restored[mode].transactions, incoming] });
@@ -294,7 +331,7 @@ test("Save queued after same-id restore rejects the reviewed row without touchin
     const next = replaceReviewedTransaction(latest.personal, reviewed, draft);
     return JSON.stringify(mergeState(latest, { ...latest, personal: next }, latest));
   });
-  const rejection = assert.rejects(saving, /changed or was deleted.*Reopen it before saving/),
+  const rejection = assert.rejects(saving, /changed or was deleted.*Your draft is kept/),
     restored = await restore;
   await rejection;
   assert.deepEqual(await f.a.read(), restored);

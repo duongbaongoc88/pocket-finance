@@ -1,8 +1,55 @@
 import { categoryList, categoryType, categoriesForType } from "./finance.mjs";
+const sameData = (a, b) => {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameData(a[key], b[key]));
+};
 export const categoryReplacements = (ledger, name) =>
   categoriesForType(ledger, categoryType(ledger, name)).filter(
     (c) => c !== name,
   );
+
+// A category review covers its assignments and budgets, not just its name.
+// Check this inside the storage transaction, including an identical restore.
+export function assertCategoryReview(current, reviewed, currentEpoch, reviewedEpoch) {
+  if (currentEpoch !== reviewedEpoch || !sameData(current, reviewed))
+    throw new Error("The ledger changed since you opened this category review. Cancel and review the current transactions and budgets before trying again. Nothing was changed.");
+}
+
+export function undoCategoryRemoval(current, before, after, from, to) {
+  const fail = () => { throw new Error("Undo stopped because the affected category, transactions or budgets changed. Your newer data is unchanged."); };
+  if (current.currency !== after.currency || categoryList(current).includes(from) ||
+      !categoryList(current).includes(to) || categoryType(current, to) !== categoryType(after, to)) fail();
+  const moved = new Map(before.transactions.filter((t) => t.category === from).map((t) => [t.id, t]));
+  for (const [id, original] of moved) {
+    const row = current.transactions.find((t) => t.id === id);
+    if (!sameData(row, { ...original, category: to })) fail();
+  }
+  const budgets = structuredClone(current.budgets);
+  for (const [month, limits] of Object.entries(before.budgets)) {
+    if (!Object.hasOwn(limits, from)) continue;
+    for (const name of [from, to]) {
+      if (Object.hasOwn(current.budgets[month] || {}, name) !== Object.hasOwn(after.budgets[month] || {}, name) ||
+          current.budgets[month]?.[name] !== after.budgets[month]?.[name]) fail();
+      if (Object.hasOwn(limits, name)) budgets[month][name] = limits[name];
+      else delete budgets[month][name];
+    }
+  }
+  const names = categoryList(current).slice();
+  names.splice(Math.min(categoryList(before).indexOf(from), names.length), 0, from);
+  const categoryTypes = { ...current.categoryTypes };
+  if (Object.hasOwn(before.categoryTypes || {}, from)) categoryTypes[from] = before.categoryTypes[from];
+  else delete categoryTypes[from];
+  return {
+    ...current,
+    categories: names,
+    categoryTypes,
+    transactions: current.transactions.map((t) => moved.get(t.id) || t),
+    budgets,
+  };
+}
 export function addCategory(ledger, name, type = "expense") {
   name = name.trim();
   if (Object.hasOwn(Object.prototype, name))

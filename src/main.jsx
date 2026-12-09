@@ -61,8 +61,7 @@ import {
   validDate,
   categoriesForType,
   parseEntryAmount,
-  usesDotThousands,
-  amountFormatError,
+  entryAmountError,
   hasLeadingPlus,
   budgetLimitMax,
   budgetLimitError,
@@ -72,6 +71,8 @@ import {
   addCategory,
   changeCategory,
   categoryReplacements,
+  assertCategoryReview,
+  undoCategoryRemoval,
 } from "./categories.mjs";
 import {
   STORAGE,
@@ -86,6 +87,7 @@ import {
   restoreDeletedTransaction,
   removeReviewedTransaction,
   appendNewTransaction,
+  assertNewTransactionReview,
   replaceReviewedTransaction,
   assertTransactionCurrency,
   appendConfirmedImport,
@@ -627,18 +629,12 @@ function App({ initialSnapshot }) {
       t = withImportSource(t, original);
     const mode = store.mode,
       editing = Boolean(original);
-    let staleReview = false;
     const saved = await persist(store, {
       mutateLatest: (latest) => {
         const target = latest[mode];
         let next;
         if (editing) {
-          try {
-            next = replaceReviewedTransaction(target, original, t);
-          } catch (error) {
-            staleReview = true;
-            throw error;
-          }
+          next = replaceReviewedTransaction(target, original, t);
           // Save and Delete use the same canonical row-level review. A restore
           // alone must not discard a draft when its original row is unchanged.
           // Non-row failures retain the editor and its draft for review/retry.
@@ -648,23 +644,15 @@ function App({ initialSnapshot }) {
               "This category is no longer available. Choose a current category; your draft is kept.",
             );
         } else {
-          // An unopened storage notification (e.g. a just-resumed tab)
-          // must not turn a new Add into a rejected stale-ledger merge.
+          assertNewTransactionReview(ledgerEpoch(latest, mode), openedEpoch);
           next = appendNewTransaction(target, t, enteredCurrency);
         }
         return { ...latest, mode, [mode]: next };
       },
     });
-    if (staleReview) {
-      setModal(null);
-      return false;
-    }
     if (saved) {
       const epoch = ledgerEpoch(saved, mode),
-        replaced = !editing && openedEpoch !== undefined && openedEpoch !== epoch,
-        message = replaced
-          ? "The ledger was restored or reset in another tab. Transaction added to the current ledger"
-          : editing ? "Transaction updated" : "Transaction added";
+        message = editing ? "Transaction updated" : "Transaction added";
       const feedback = `${message} · ${new Date(t.date + "T12:00:00").toLocaleDateString("en-US", { month: "long", year: "numeric" })}`;
       setMonth(t.date.slice(0, 7));
       // A still-open native dialog makes page-level notices inert. The form
@@ -919,7 +907,12 @@ function App({ initialSnapshot }) {
         </aside>
         {/* A fresh scroll viewport cancels the previous page's native End/kinetic scroll. */}
         <div className="main-area" ref={mainArea} key={page}>
-          <header className="topbar">
+          <header className="topbar" onMouseDown={(event) => {
+            // The existing workspace header is the permanent safe landing for
+            // transaction actions. A trailing click must not steal returned
+            // focus; real header controls retain their normal behavior.
+            if (!event.target.closest("button,a,input,select,textarea")) event.preventDefault();
+          }}>
             <div className="breadcrumb">
               My workspace <span>/</span>
               <strong>{navItems.find((x) => x[0] === page)?.[1]}</strong>
@@ -1060,7 +1053,7 @@ function App({ initialSnapshot }) {
                 <div className="period-note">
                   <span className="live-dot" />{" "}
                   {month === monthKey()
-                    ? "This month so far"
+                    ? sorted.some((t) => t.date > today()) ? "Full month (includes upcoming)" : "This month so far"
                     : "Monthly overview"}
                 </div>
               </div>
@@ -1498,9 +1491,38 @@ function App({ initialSnapshot }) {
                   <hr />
                   <CategoryManager
                     ledger={ledger}
-                    onSave={(next, categoryMove) =>
-                      update(next, "Categories updated", { categoryMove })
-                    }
+                    epoch={ledgerEpoch(store, store.mode)}
+                    onSave={async (next, categoryMove, reviewed, reviewedEpoch) => {
+                      const mode = store.mode;
+                      let previousMoves;
+                      const saved = await persist(store, {
+                        categoryMove,
+                        mutateLatest: (latest) => {
+                          assertCategoryReview(latest[mode], reviewed, ledgerEpoch(latest, mode), reviewedEpoch);
+                          previousMoves = categoryMoves(latest, mode);
+                          return { ...latest, mode, [mode]: next };
+                        },
+                      });
+                      if (!saved) return false;
+                      const after = saved[mode], epoch = ledgerEpoch(saved, mode);
+                      notify("Categories updated", false, categoryMove?.remove ? {
+                        label: "Undo",
+                        text: `Merged “${categoryMove.from}” into “${categoryMove.to}”`,
+                        run: async () => {
+                          const undone = await persist(storeRef.current, {
+                            categoryUndo: { mode, expectedMoves: categoryMoves(saved, mode), previousMoves },
+                            mutateLatest: (latest) => {
+                              assertLedgerEpoch(latest, mode, epoch);
+                              return { ...latest, mode: storeRef.current.mode,
+                                [mode]: undoCategoryRemoval(latest[mode], reviewed, after, categoryMove.from, categoryMove.to) };
+                            },
+                          });
+                          if (undone) notify("Category merge undone. Original transactions and budgets restored.");
+                          return Boolean(undone);
+                        },
+                      } : undefined, saved);
+                      return saved;
+                    }}
                   />
                   <hr />
                   <h3>
@@ -1594,6 +1616,10 @@ function App({ initialSnapshot }) {
               </div>
             )}
           </main>
+          <footer className="page-footer">
+            <span>pocket. <span>A little clarity goes a long way.</span></span>
+            <span>Made for your everyday.</span>
+          </footer>
         </div>
         <section
           className="notification-stack"
@@ -1704,16 +1730,6 @@ function App({ initialSnapshot }) {
             </div>
           )}
         </section>
-        {/* Transaction actions sit over this permanent, noninteractive footer.
-            Closing an editor never exposes a row, Undo or navigation under Save.
-            Preserve returned focus when a following pointer down lands here. */}
-        <footer className="page-footer transaction-landing"
-          onMouseDown={(event) => event.preventDefault()}>
-          <span>
-            pocket. <span>A little clarity goes a long way.</span>
-          </span>
-          <span>Made for your everyday.</span>
-        </footer>
         <nav className="mobile-nav" aria-label="Mobile navigation">
           {navItems.map(([key, label, Icon]) => (
             <button
@@ -1935,7 +1951,7 @@ function LedgerReplacementButton({ onConfirm, children }) {
     </button>
   );
 }
-function CategoryManager({ ledger, onSave }) {
+function CategoryManager({ ledger, epoch, onSave }) {
   const [name, setName] = useState(""),
     [type, setType] = useState("expense"),
     [editing, setEditing] = useState(null),
@@ -1945,7 +1961,7 @@ function CategoryManager({ ledger, onSave }) {
   async function apply(action, categoryMove) {
     try {
       setError("");
-      if (await onSave(action(), categoryMove)) {
+      if (await onSave(action(), categoryMove, editing?.reviewed || ledger, editing?.epoch || epoch)) {
         setName("");
         setEditing(null);
       }
@@ -2033,13 +2049,14 @@ function CategoryManager({ ledger, onSave }) {
                       apply(
                         () =>
                           changeCategory(
-                            ledger,
+                            editing.reviewed,
                             c,
                             editing.remove ? replacement : editing.name,
                             { remove: editing.remove },
                           ),
                         {
                           from: c,
+                          remove: editing.remove,
                           to: editing.remove
                             ? replacement
                             : editing.name.trim(),
@@ -2065,7 +2082,7 @@ function CategoryManager({ ledger, onSave }) {
                       className="icon-button"
                       aria-label={`Rename ${c}`}
                       onClick={() => {
-                        setEditing({ old: c, name: c });
+                        setEditing({ old: c, name: c, reviewed: ledger, epoch });
                         setError("");
                       }}
                     >
@@ -2075,7 +2092,7 @@ function CategoryManager({ ledger, onSave }) {
                       className="icon-button"
                       aria-label={`Delete category ${c}`}
                       onClick={() => {
-                        setEditing({ old: c, remove: true });
+                        setEditing({ old: c, remove: true, reviewed: ledger, epoch });
                         setReplacement("Other");
                         setError("");
                       }}
@@ -2122,6 +2139,7 @@ function CategoryIcon({ category }) {
   );
 }
 function TransactionList({ list, fmt, onEdit, full = false }) {
+  const EmptyHeading = full ? "h2" : "h3";
   return (
     <>
       {list.length ? (
@@ -2144,6 +2162,7 @@ function TransactionList({ list, fmt, onEdit, full = false }) {
                 <span>
                   <strong>{t.description}</strong>
                   <small>
+                    <span className="mobile-date">{new Date(t.date + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" })} · </span>
                     {t.type === "income" ? "Income" : "Expense"}
                     <span className="mobile-category"> · {t.category}</span>
                   </small>
@@ -2170,11 +2189,11 @@ function TransactionList({ list, fmt, onEdit, full = false }) {
           <span>
             <Inbox aria-hidden="true" size={30} />
           </span>
-          <h3>
+          <EmptyHeading className="empty-title">
             {full
               ? "No matching transactions"
               : "A fresh start looks good on you."}
-          </h3>
+          </EmptyHeading>
           <p>
             {full
               ? "Try another month or filter, or add a transaction."
@@ -2515,7 +2534,8 @@ function Modal({ title, children, onClose, wide = false, dirty = false, busy = f
         // canceled (or the same file is reselected). Only close this dialog.
         if (e.target !== e.currentTarget) return;
         e.preventDefault();
-        requestClose();
+        if (discard) setDiscard(false);
+        else requestClose();
       }}
       onClose={(e) => {
         // Repeated platform close requests can be non-cancelable. Unmount
@@ -2615,6 +2635,7 @@ function TransactionModal({
       },
     ),
     [amountCurrency, setAmountCurrency] = useState(currency),
+    [reviewedEpoch, setReviewedEpoch] = useState(epoch),
     [error, setError] = useState({}),
     [saving, setSaving] = useState(false),
     [saveNotice, setSaveNotice] = useState(null);
@@ -2631,6 +2652,7 @@ function TransactionModal({
     if (form.amount === "") setAmountCurrency(currency);
   }, [currency, form.amount]);
   const currencyChanged = amountCurrency !== currency;
+  const ledgerChanged = !transaction && reviewedEpoch !== epoch;
   const categoryAvailable = categoryOptions[form.type].includes(form.category);
   const defaultForType = (type) =>
     categoryOptions[type].includes(remembered.current[type])
@@ -2638,11 +2660,6 @@ function TransactionModal({
       : type === "income" && categoryOptions.income.includes("Salary")
         ? "Salary"
         : categoryOptions[type][0] || "Other";
-  const requestClose = () => {
-    if (dirty) {
-      document.querySelector("dialog .modal-heading .icon-button")?.click();
-    } else onClose();
-  };
   const change = (key, value) => {
     setForm((f) => ({ ...f, [key]: value }));
     if (key === "amount")
@@ -2663,6 +2680,8 @@ function TransactionModal({
         (submission.current.completed && !dirty)) return;
     setSaveNotice(null);
     const errors = {};
+    if (ledgerChanged)
+      errors.ledger = "The ledger was restored or reset. Review and confirm your draft below before saving.";
     if (currencyChanged)
       errors.amount = `The ledger currency changed to ${currency}. Review and confirm the amount below; your draft is kept.`;
     else if (
@@ -2676,12 +2695,8 @@ function TransactionModal({
     else if (form.type === "income" && signedAmount < 0)
       errors.amount =
         "Negative amounts are expenses. Switch to Expense, or enter a positive income amount.";
-    else if (
-      amountCurrency !== "VND" &&
-      signedAmount === null &&
-      usesDotThousands(form.amount)
-    )
-      errors.amount = amountFormatError(amountCurrency);
+    else if (signedAmount === null && String(form.amount).trim())
+      errors.amount = entryAmountError(form.amount, amountCurrency);
     else if (!Number.isFinite(amount) || amount <= 0 || amount > 1e15)
       errors.amount =
         "Enter an amount greater than zero, up to 1,000,000,000,000,000.";
@@ -2725,6 +2740,7 @@ function TransactionModal({
         // Save-and-add-another begins a fresh draft in the committed ledger,
         // not the ledger in which the previous draft was originally opened.
         draftEpoch.current = saved.epoch;
+        setReviewedEpoch(saved.epoch);
         const next = {
           ...form,
           id: crypto.randomUUID(),
@@ -2842,11 +2858,24 @@ function TransactionModal({
                     // Move focus before removing the confirmation control.
                     amountInput.current?.focus();
                     setAmountCurrency(currency);
+                    draftEpoch.current = epoch;
+                    setReviewedEpoch(epoch);
                     setError((current) => ({ ...current, amount: undefined }));
                   }}
                 >
                   Confirm amount in {currency}
                 </button>
+              </div>
+            )}
+            {ledgerChanged && !currencyChanged && (
+              <div className="alert" id="draft-ledger-warning">
+                <p>{error.ledger || "The ledger was restored or reset in another tab. Your draft is kept. Review its date, amount and category before adding it to the current ledger."}</p>
+                <button type="button" className="secondary" aria-describedby="draft-ledger-warning" onClick={() => {
+                  amountInput.current?.focus();
+                  draftEpoch.current = epoch;
+                  setReviewedEpoch(epoch);
+                  setError((current) => ({ ...current, ledger: undefined }));
+                }}>Confirm draft in restored ledger</button>
               </div>
             )}
             {saveNotice && (
@@ -2947,14 +2976,10 @@ function TransactionModal({
                 <Trash2 aria-hidden="true" size={16} />
                 Delete
               </button>
-            ) : (
-              <button type="button" className="secondary" onClick={requestClose}>
-                Cancel
-              </button>
-            )}
-            <button className="primary" type="submit">
+            ) : null}
+            <button className="primary" type="submit" aria-label={transaction ? "Save changes" : "Add transaction"}>
               <Check aria-hidden="true" size={16} />
-              {saving ? "Saving…" : transaction ? "Save changes" : "Add transaction"}
+              {saving ? "Saving…" : transaction ? "Save changes" : "Add"}
             </button>
             {!transaction && (
               <button className="secondary" type="submit" value="another"

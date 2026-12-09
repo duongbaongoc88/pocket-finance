@@ -83,7 +83,7 @@ a:focus-visible {
 input:focus,
 select:focus,
 textarea:focus {
-  outline: 2px solid var(--blue-mid);
+  outline: 2px solid var(--accent);
   border-color: var(--accent);
 }
 h1,
@@ -964,7 +964,8 @@ main {
 .transaction-amount.income {
   color: var(--green);
 }
-.mobile-category {
+.mobile-category,
+.mobile-date {
   display: none;
 }
 .budget-preview {
@@ -1118,7 +1119,7 @@ main {
   border-radius: 50%;
   color: var(--accent);
 }
-.empty-state h3 {
+.empty-state .empty-title {
   font-size: 15px;
   margin-bottom: 6px;
 }
@@ -2593,6 +2594,9 @@ textarea {
   .transaction-row .transaction-date {
     display: none;
   }
+  .mobile-date {
+    display: inline;
+  }
   .transaction-name strong,
   .transaction-amount,
   .all-transactions .transaction-name strong,
@@ -3171,7 +3175,6 @@ textarea {
 }
 @media screen {
   :root {
-    --transaction-landing-height: 112px;
     --transaction-nav-height: 0px;
   }
   .app-shell {
@@ -3179,7 +3182,7 @@ textarea {
     height: 100dvh;
     min-height: 0;
     display: grid;
-    grid-template-rows: minmax(0, 1fr) auto auto auto;
+    grid-template-rows: minmax(0, 1fr) auto auto;
     overflow: hidden;
   }
   .main-area {
@@ -3195,7 +3198,7 @@ textarea {
   .notification-stack {
     /* Feedback must never consume the ledger's entire short-screen scrollport.
        Long notices and expanded Undo history remain scrollable above the footer. */
-    max-height: min(35dvh, max(52px, calc(100dvh - var(--transaction-nav-height) - var(--transaction-landing-height) - 120px)));
+    max-height: min(35dvh, max(52px, calc(100dvh - var(--transaction-nav-height) - 120px)));
     overflow-y: auto;
     scroll-padding-block: 4px;
   }
@@ -3205,26 +3208,25 @@ textarea {
     overflow: visible;
   }
   .mobile-nav {
-    grid-row: 4;
+    grid-row: 3;
     position: static;
   }
-  /* A permanent footer, not a timed click shield. The ledger's scrollport,
-     notifications and navigation end outside the transaction action footprint. */
-  .transaction-landing {
-    grid-row: 3;
-    margin-left: var(--sidebar);
-    height: var(--transaction-landing-height);
-    padding: 16px 26px;
-    min-width: 0;
+  /* Reuse the workspace header, not a new footer band or timed click shield.
+     Save/Delete sit over its noninteractive center, never a row or Undo. */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 5;
   }
   .modal.transaction-modal[open] {
     display: flex;
     flex-direction: column;
     inset-inline: var(--sidebar) 0;
-    inset-block: auto var(--transaction-nav-height);
+    inset-block: 0 auto;
     margin-block: 0;
     max-width: min(470px, calc(100vw - var(--sidebar) - 32px));
-    max-height: calc(100dvh - var(--transaction-nav-height) - 16px);
+    max-height: calc(100dvh - 8px);
+    padding-top: 68px;
     overflow: hidden;
   }
   .transaction-modal > .modal-heading,
@@ -3251,26 +3253,47 @@ textarea {
     scroll-padding-block: 8px;
   }
   .transaction-modal .transaction-actions {
-    flex-shrink: 0;
-    margin-top: 16px;
-    padding-top: 12px;
+    position: absolute;
+    top: 8px;
+    left: 16px;
+    right: 56px;
+    height: 44px;
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 8px;
+    border: 0;
+    margin: 0;
+    padding: 0;
+  }
+  .transaction-modal .transaction-actions button {
+    flex: 0 1 auto;
+    min-height: 44px;
+    padding: 8px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .transaction-modal > .modal-heading > .icon-button {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 40px;
+    height: 44px;
+  }
+  .transaction-modal .type-toggle {
+    margin-top: 4px;
   }
   @media (max-width: 760px) {
     :root {
-      --transaction-landing-height: 160px;
       --transaction-nav-height: calc(65px + env(safe-area-inset-bottom));
     }
-    .transaction-landing {
-      padding: 16px 20px;
-    }
   }
-  @media (min-width: 500px) and (max-width: 760px) {
-    :root {
-      /* At this width all three actions fit in one row, including landscape. */
-      --transaction-landing-height: 112px;
+  @media (max-height: 400px) {
+    .transaction-modal {
+      padding-bottom: 12px;
     }
-    .transaction-modal .transaction-actions {
-      flex-wrap: nowrap;
+    .transaction-modal .modal-description {
+      margin-block: 4px 8px;
     }
   }
 }

@@ -26,6 +26,7 @@ export default function CSVImportModal({
     [encoding, setEncoding] = useState("auto"),
     [headerRow, setHeaderRow] = useState(""),
     [dateOrder, setDateOrder] = useState(""),
+    [numberFormat, setNumberFormat] = useState("dot"),
     [positiveExpenses, setPositiveExpenses] = useState(false),
     [skipDuplicates, setSkipDuplicates] = useState(true),
     [included, setIncluded] = useState([]),
@@ -119,6 +120,7 @@ export default function CSVImportModal({
           categoryNames,
           categoryMapping,
           currency,
+          numberFormat,
           headerRow: source.headerRow,
         })
       : { valid: [], invalid: [] };
@@ -317,6 +319,7 @@ export default function CSVImportModal({
             <option value="utf-16le">UTF-16 LE</option>
             <option value="utf-16be">UTF-16 BE</option>
             <option value="windows-1258">Vietnamese Windows-1258</option>
+            <option value="windows-1252">Windows-1252 / Latin-1</option>
           </select>
         </label>
         <label className="field">
@@ -334,6 +337,19 @@ export default function CSVImportModal({
           />
         </label>
       </div>
+      {currency === "EUR" && (
+        <label className="field">
+          Number format
+          <select value={numberFormat} onChange={(event) => {
+            setNumberFormat(event.target.value);
+            resetConfirmation();
+            setPreviewPage(0);
+          }}>
+            <option value="dot">Dot decimals — 1,234.56</option>
+            <option value="comma">Comma decimals — 1.234,56</option>
+          </select>
+        </label>
+      )}
       {loading && (
         <p className="helper">
           Reading CSV…

@@ -153,8 +153,28 @@ export function amountFormatError(currency) {
     ? "Invalid number format. Use whole đồng with comma or dot thousands (for example 60,000 or 60.000)."
     : `Invalid number format${currency ? ` for ${currency}` : ""}. Use comma thousands and a dot for decimals (for example 60,000 or 60.00), not dot-separated thousands.`;
 }
+export function entryAmountError(value, currency) {
+  if (currency === "VND") return amountFormatError(currency);
+  const text = amountText(value).replace(/^\((-?[\d.,]+)\)$/, "$1").replace(/-$/, "");
+  if (/^[+-]?[\d,]+\.\d{3,}$/.test(text) && !usesDotThousands(value))
+    return "Use at most 2 decimal places (for example 12.50).";
+  if (/^[+-]?\d+,\d{1,2}$/.test(text))
+    return "Use a dot for decimals, e.g. 12.50 (not 12,50).";
+  return amountFormatError(currency);
+}
+// European bank statements choose this explicitly; never reinterpret USD's
+// ambiguous dot grouping or change the manual-entry decimal convention.
+export function parseCSVAmount(value, currency, numberFormat = "dot") {
+  if (currency !== "EUR" || numberFormat !== "comma") return parseEntryAmount(value, currency);
+  let text = amountText(value);
+  if (/^[\d.,]+-$/.test(text)) text = `-${text.slice(0, -1)}`;
+  if (/^\(-?[\d.,]+\)$/.test(text)) text = `-${text.slice(1, -1).replace(/^-/, "")}`;
+  if (!/^[+-]?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?$/.test(text)) return null;
+  return parseAmount(text.replaceAll(".", "").replace(",", "."));
+}
 export function readCSV(text, { headerRow } = {}) {
   text = text.replace(/^\uFEFF/, "");
+  if (!text.trim()) throw new Error("This file is empty. Choose a CSV containing a header row and transactions.");
   const lines = text.split(/\r?\n/);
   const detected = lines.findIndex((line) => {
     const fields = Papa.parse(line, { skipEmptyLines: true }).data[0] || [];
@@ -172,16 +192,16 @@ export function readCSV(text, { headerRow } = {}) {
     skipEmptyLines: "greedy",
     transformHeader: (h) => h.trim(),
   });
-  if (result.errors.length)
-    throw new Error(
-      "CSV could not be read: " +
-        result.errors[0].message +
-        " Check the header row and encoding.",
-    );
   if (!result.meta.fields?.length || result.meta.fields.length < 2)
     throw new Error(
       "Use a CSV with date, description, and amount (or debit/credit) columns.",
     );
+  if (result.errors.length) {
+    const quoting = result.errors.some((e) => e.type === "Quotes");
+    throw new Error(quoting
+      ? "Some quoted text is incomplete. Export the statement as CSV again and check that quoted descriptions have closing quotes."
+      : "The columns do not line up. Check the header row and make sure each transaction has the same number of columns, then try again.");
+  }
   if (result.data.length > 10000)
     throw new Error("Import up to 10,000 rows at a time.");
   const currencies = [
@@ -217,7 +237,7 @@ export function decodeCSV(buffer, encoding = "auto") {
     throw new Error(
       "This file cannot be read as " +
         selected +
-        ". Choose its encoding (for example Windows-1258) or export a UTF-8 CSV. No data was imported.",
+        ". Choose its encoding (Windows-1252 / Latin-1 for Western European files, or Windows-1258 for Vietnamese files) or export a UTF-8 CSV. No data was imported.",
     );
   }
 }
@@ -264,8 +284,8 @@ export function guessMapping(headers) {
     amount:
       match([/^amount$/, /transaction.?amount/]) ||
       match([/^sotien(?:giaodich)?$/], foldHeader),
-    debit: match([/^debit$/, /withdrawal/]),
-    credit: match([/^credit$/, /deposit/]),
+    debit: match([/^debit$/, /withdrawal/]) || match([/^(?:sotien)?(?:ghino|no)$/], foldHeader),
+    credit: match([/^credit$/, /deposit/]) || match([/^(?:sotien)?(?:ghico|co)$/], foldHeader),
     type: match([/^type$/]),
     category: match([/^category$/]),
     currency: match([/^currency$/, /loại tiền/]),
@@ -282,11 +302,16 @@ export function mapRows(
     categoryNames = categories,
     categoryMapping = {},
     currency,
+    numberFormat = "dot",
     headerRow = 1,
   } = {},
 ) {
   const valid = [],
     invalid = [];
+  const parse = (value) => parseCSVAmount(value, currency, numberFormat);
+  const formatHint = currency === "EUR" && numberFormat === "comma"
+    ? "Use comma decimals and optional dot thousands, e.g. 1.234,56."
+    : currency === "EUR" ? `${amountFormatError(currency)} For comma decimals, choose Comma decimals under Number format.` : amountFormatError(currency);
   for (const [index, row] of rows.entries()) {
     const date = validDate(row[mapping.date], dayFirst);
     const description = String(row[mapping.description] ?? "")
@@ -294,7 +319,7 @@ export function mapRows(
       .slice(0, 120);
     let amount, type;
     if (mapping.amount) {
-      amount = parseEntryAmount(row[mapping.amount], currency);
+      amount = parse(row[mapping.amount]);
       let rawType = String(row[mapping.type] || "")
         .trim()
         .toLowerCase();
@@ -318,15 +343,15 @@ export function mapRows(
             ? "expense"
             : "income";
     } else {
-      const debit = parseEntryAmount(row[mapping.debit], currency),
-        credit = parseEntryAmount(row[mapping.credit], currency);
+      const debit = parse(row[mapping.debit]),
+        credit = parse(row[mapping.credit]);
       if (
         (String(row[mapping.debit] || "").trim() && debit === null) ||
         (String(row[mapping.credit] || "").trim() && credit === null)
       ) {
         invalid.push({
           row: index + headerRow + 1,
-          reason: `Invalid debit or credit amount. ${amountFormatError(currency)}`,
+          reason: `Invalid debit or credit amount. ${formatHint}`,
         });
         continue;
       }
@@ -354,7 +379,7 @@ export function mapRows(
           : !description
             ? "Missing description"
             : amount === null
-              ? amountFormatError(currency)
+              ? formatHint
               : "Invalid or zero amount",
       });
       continue;

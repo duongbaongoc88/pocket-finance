@@ -52,8 +52,13 @@ export function assertTransactionCurrency(ledger, enteredCurrency) {
     );
 }
 
-// A new row may cross a restore/reset boundary, but must only append to the
-// canonical ledger. Never merge a cached ledger or reinterpret its currency.
+export function assertNewTransactionReview(currentEpoch, reviewedEpoch) {
+  if (currentEpoch !== reviewedEpoch)
+    throw new Error("The ledger was restored or reset in another tab. Review and confirm this draft before adding it to the current ledger; your draft is kept.");
+}
+
+// Append only after review of the current ledger identity under the write lock.
+// Never merge a cached ledger or reinterpret its currency.
 export function appendNewTransaction(ledger, transaction, enteredCurrency) {
   assertTransactionCurrency(ledger, enteredCurrency);
   if (!categoriesForType(ledger, transaction.type).includes(transaction.category))
@@ -87,7 +92,7 @@ export function replaceReviewedTransaction(ledger, reviewed, replacement) {
   const current = ledger.transactions.find((t) => t.id === reviewed.id);
   if (!current || JSON.stringify(current) !== JSON.stringify(reviewed))
     throw new Error(
-      "This transaction changed or was deleted in another tab. Reopen it before saving.",
+      "This transaction changed or was deleted in another tab. Your draft is kept; copy your changes before reopening the current transaction.",
     );
   return {
     ...ledger,
