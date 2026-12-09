@@ -921,17 +921,11 @@ function App({ initialSnapshot }) {
               <span className="local-tag">
                 <span /> Saved on this device
               </span>
-              <button
-                className="profile"
-                title="Open settings"
-                aria-label="Open settings"
-                onClick={() => setPage("settings")}
-              >
-                <Settings size={18} aria-hidden="true" />
-              </button>
+              {/* Settings stays in the sidebar/bottom navigation. Keep this
+                  entire header neutral beneath transaction actions and X. */}
             </div>
           </header>
-          <main>
+          <main className={page === "budgets" ? "budgets-page" : undefined}>
             {store.recovery && (
               <div className="alert error" role="alert">
                 <p>
@@ -1395,7 +1389,9 @@ function App({ initialSnapshot }) {
                   </div>
                 </section>
                 <div className="budget-cards">
-                  {expenseNames.map((category) => (
+                  {expenseNames.slice().sort((a, b) =>
+                    Number(!!budget[b]) - Number(!!budget[a])
+                  ).map((category) => (
                     <section className="panel budget-category" key={category}>
                       <div className="budget-category-top">
                         <CategoryIcon category={category} />
@@ -2509,6 +2505,18 @@ function Modal({ title, children, onClose, wide = false, dirty = false, busy = f
       }}
       onPointerCancel={() => { backdropPress.current = false; }}
       onKeyDown={(e) => {
+        if (e.key === "Escape" && !e.defaultPrevented) {
+          // Handle the key before Chrome's native close watcher. A second
+          // native cancel in a rapid pair can be non-cancelable, so preventing
+          // only the cancel event is too late to protect a reviewed draft.
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) {
+            if (discard) setDiscard(false);
+            else requestClose();
+          }
+          return;
+        }
         if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
         const dialog = ref.current;
         // Native modal dialogs make the page inert but can still Tab into
@@ -2538,10 +2546,15 @@ function Modal({ title, children, onClose, wide = false, dirty = false, busy = f
         else requestClose();
       }}
       onClose={(e) => {
-        // Repeated platform close requests can be non-cancelable. Unmount
-        // the closed editor too, so its opener can create a fresh dialog.
-        // Ignore a queued close from an earlier effect cleanup/reopening.
-        if (e.target === e.currentTarget && !e.currentTarget.open) onClose();
+        // Other platform close requests can also be non-cancelable. Recover
+        // the existing dirty editor instead of unmounting its unsaved draft.
+        // Ignore a queued close from an earlier cleanup/reopening.
+        if (e.target === e.currentTarget && !e.currentTarget.open) {
+          if ((dirty || busy) && e.currentTarget.isConnected) {
+            e.currentTarget.showModal();
+            requestClose();
+          } else onClose();
+        }
       }}
       onClick={(e) => {
         // A resize or text-selection drag can finish outside and produce a

@@ -36,7 +36,9 @@ PORT=3000 npm start
 - Restoring/resetting a ledger invalidates open category reviews, even when the replacement has identical contents. Cancel and reopen the review against current transactions and budgets. A pre-restore Add draft stays open and needs explicit review/confirmation before it can enter the replacement ledger; the check also runs inside the canonical write transaction.
 - Conflicting transaction edits retain the unsaved draft and explain how to keep its changes; they never overwrite the other tab's saved row.
 - Category deletion/merge offers session-local Undo for original category assignments and affected monthly limits, preserving unrelated newer entries and budgets. Undo refuses affected-row/budget edits, reuse of the deleted category name, later category-history changes, currency changes or ledger replacement. Reload clears Undo. Undoing a merge rolls back that category-history checkpoint; transaction Undo created after it may need a fresh review and is safely refused if its checkpoint is no longer present.
-- The branding footer scrolls at the end of the content. Transaction commit actions sit at the top of the editor over the existing workspace header's noninteractive area, avoiding click-through without reserving an extra footer band or guessing pointer timing/distance. The header stays visible while page content scrolls.
+- The branding footer scrolls at the end of the content. Transaction commit actions and Close sit at the top of the editor over the existing workspace header's noninteractive area, avoiding click-through without reserving an extra footer band or guessing pointer timing/distance. The header stays visible while page content scrolls; Settings is in the sidebar/bottom navigation.
+- Escape is handled before native dialog cancellation, so a rapid pair opens then cancels the discard prompt without losing the reviewed draft or focus. A held Escape does not repeatedly toggle the prompt.
+- Budgets show categories with configured limits first, preserving category order within each group. The phone intro is compact so the first configured limit and progress are visible without scrolling.
 
 ## Deployment
 

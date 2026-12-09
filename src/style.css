@@ -3036,6 +3036,21 @@ textarea {
 .budget-summary.has-long-values strong {
   font-size: clamp(14px, 3.8vw, 22px);
 }
+@media (max-width: 760px) {
+  /* Put the first configured limit and its progress above the phone fold,
+     without shrinking the edit controls or hiding any budget totals. */
+  .budgets-page .page-heading .eyebrow,
+  .budgets-page .page-heading p {
+    display: none;
+  }
+  .budgets-page .page-heading {
+    gap: 12px;
+    margin-block: 0 16px;
+  }
+  .budgets-page .page-heading h1 {
+    font-size: 24px;
+  }
+}
 .money-amount,
 .donut-center strong {
   white-space: nowrap;
