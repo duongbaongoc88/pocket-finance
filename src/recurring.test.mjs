@@ -88,6 +88,9 @@ test("backups keep valid rules, reject invalid ones, and stay compatible", () =>
     { end: "2026-02-01", next: "2026-03-31" },
     { category: "Missing" },
     { amount: 0 },
+    { start: null },
+    { end: null },
+    { next: undefined },
   ])
     assert.throws(() => validateLedger(ledger([rule(bad)])), /recurring/);
   assert.throws(() => validateLedger(ledger([rule(), rule()])), /recurring/);

@@ -562,10 +562,13 @@ export function validateLedger(value) {
       r.id.length > 100 ||
       ruleIds.has(r.id) ||
       !["weekly", "monthly", "yearly"].includes(r.frequency) ||
+      typeof r.start !== "string" ||
       validDate(r.start) !== r.start ||
-      (end !== undefined && (validDate(end) !== end || end < r.start)) ||
+      (end !== undefined &&
+        (typeof end !== "string" || validDate(end) !== end || end < r.start)) ||
       (r.next !== null &&
-        (validDate(r.next) !== r.next ||
+        (typeof r.next !== "string" ||
+          validDate(r.next) !== r.next ||
           r.next < r.start ||
           (end !== undefined && r.next > end))) ||
       !["income", "expense"].includes(r.type) ||
