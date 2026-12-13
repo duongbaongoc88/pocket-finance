@@ -547,6 +547,54 @@ export function validateLedger(value) {
       ...(t.importSource ? { importSource: sourceFields(t.importSource) } : {}),
     };
   });
+  if (
+    value.recurring !== undefined &&
+    (!Array.isArray(value.recurring) || value.recurring.length > 200)
+  )
+    throw new Error("The backup contains invalid recurring items.");
+  const ruleIds = new Set();
+  const recurring = (value.recurring || []).map((r) => {
+    const end = r?.end === undefined ? undefined : r.end;
+    if (
+      !r ||
+      typeof r.id !== "string" ||
+      !r.id ||
+      r.id.length > 100 ||
+      ruleIds.has(r.id) ||
+      !["weekly", "monthly", "yearly"].includes(r.frequency) ||
+      validDate(r.start) !== r.start ||
+      (end !== undefined && (validDate(end) !== end || end < r.start)) ||
+      (r.next !== null &&
+        (validDate(r.next) !== r.next ||
+          r.next < r.start ||
+          (end !== undefined && r.next > end))) ||
+      !["income", "expense"].includes(r.type) ||
+      typeof r.amount !== "number" ||
+      !Number.isFinite(r.amount) ||
+      r.amount <= 0 ||
+      r.amount > 1e15 ||
+      typeof r.description !== "string" ||
+      !r.description.trim() ||
+      r.description.length > 120 ||
+      !names.includes(r.category) ||
+      (r.note !== undefined &&
+        (typeof r.note !== "string" || r.note.length > 500))
+    )
+      throw new Error("The backup contains an invalid recurring item.");
+    ruleIds.add(r.id);
+    return {
+      id: r.id,
+      description: r.description,
+      type: r.type,
+      amount: r.amount,
+      category: r.category,
+      note: r.note || "",
+      frequency: r.frequency,
+      start: r.start,
+      ...(end !== undefined ? { end } : {}),
+      next: r.next,
+    };
+  });
   const budgets = {};
   for (const [key, budget] of Object.entries(value.budgets)) {
     if (
@@ -576,6 +624,7 @@ export function validateLedger(value) {
     budgets,
     ...(value.categories ? { categories: [...names] } : {}),
     ...(value.categoryTypes ? { categoryTypes } : {}),
+    ...(value.recurring !== undefined ? { recurring } : {}),
   };
 }
 export function demoLedger() {
