@@ -2296,6 +2296,8 @@ function TransactionList({ list, fmt, onEdit, full = false }) {
 }
 function RecurringPanel({ rules, today, fmt, busy, onApply, onStop }) {
   const due = rules.flatMap((r) => dueDates(r, today).map((date) => ({ ruleId: r.id, date })));
+  const more = (r) => dueDates(r, today, 61).length > 60,
+    anyMore = rules.some(more);
   const ordered = [...rules].sort((a, b) =>
     (a.next ?? "9999").localeCompare(b.next ?? "9999"),
   );
@@ -2312,14 +2314,14 @@ function RecurringPanel({ rules, today, fmt, busy, onApply, onStop }) {
           <h2 id="recurring-title">Recurring</h2>
           <p>
             {due.length
-              ? `${due.length} due. Nothing is added until you choose.`
+              ? `${due.length}${anyMore ? "+" : ""} due. Nothing is added until you choose.`
               : "Nothing due right now."}
           </p>
         </div>
-        {due.length > 1 ? (
+        {due.length > 1 || anyMore ? (
           <button className="secondary" disabled={busy} onClick={() => onApply(due)}>
             <Check aria-hidden="true" size={15} />
-            Add all {due.length}
+            Add {anyMore ? "next" : "all"} {due.length}
           </button>
         ) : (
           <span className="round-icon">
@@ -2342,7 +2344,7 @@ function RecurringPanel({ rules, today, fmt, busy, onApply, onStop }) {
                     {r.next === null
                       ? "Ended"
                       : count
-                        ? `Due ${label(r.next)}${count > 1 ? ` (${count} due)` : ""}`
+                        ? `Due ${label(r.next)}${count > 1 ? ` (${count}${more(r) ? "+" : ""} due)` : ""}`
                         : `Next ${label(r.next)}`}
                   </span>
                 </span>
