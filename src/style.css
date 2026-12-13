@@ -2612,6 +2612,7 @@ textarea {
   }
   .transaction-amount {
     overflow-wrap: anywhere;
+    hyphens: auto;
     white-space: normal;
   }
   .mobile-category {
@@ -3428,9 +3429,14 @@ textarea {
   }
   .compare-table th,
   .compare-table td {
-    padding-right: 18px;
+    padding-right: 12px;
   }
   .compare-table th:first-child {
     padding-left: 18px;
+  }
+  .compare-category {
+    gap: 7px;
+    overflow-wrap: anywhere;
+    hyphens: auto;
   }
 }
