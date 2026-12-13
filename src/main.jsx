@@ -699,10 +699,12 @@ function App({ initialSnapshot }) {
   function handleRecurring(items, skip = false) {
     return withRecurringLock(async () => {
       const mode = store.mode,
+        reviewedCurrency = ledger.currency,
         ids = new Set(items.map((i) => i.ruleId)),
         first = (ledger.recurring || []).find((r) => r.id === items[0].ruleId);
       let before = [], after = [], posted = [];
       const saved = await mutateLatestLedger(mode, (latest) => {
+        if (!skip) assertTransactionCurrency(latest, reviewedCurrency);
         const result = applyOccurrences(latest, items, { skip });
         before = (latest.recurring || []).filter((r) => ids.has(r.id));
         after = result.ledger.recurring.filter((r) => ids.has(r.id));
