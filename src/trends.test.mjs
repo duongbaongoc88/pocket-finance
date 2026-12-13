@@ -104,3 +104,17 @@ test("categoryComparison has no baseline without earlier activity", () => {
     { category: "Transport", current: 400, average: null, change: null, percent: null },
   ]);
 });
+
+test("categoryComparison percentages use the unrounded average", () => {
+  const { rows } = categoryComparison(
+    [
+      tx("2026-01-05", "expense", 1, "Transport"),
+      tx("2026-04-02", "expense", 0.5, "Transport"),
+    ],
+    "2026-04",
+    ["2026-01", "2026-02", "2026-03"],
+  );
+  assert.deepEqual(rows, [
+    { category: "Transport", current: 0.5, average: 0.33, change: 0.17, percent: 50 },
+  ]);
+});

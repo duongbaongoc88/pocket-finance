@@ -72,13 +72,14 @@ export function categoryComparison(transactions, month, previousMonths) {
     rows: [...names]
       .map((category) => {
         const now = cents(current[category] || 0),
-          average = baseline ? cents((earlier[category] || 0) / baseline) : null;
+          exactAverage = baseline ? (earlier[category] || 0) / baseline : null,
+          average = exactAverage === null ? null : cents(exactAverage);
         return {
           category,
           current: now,
           average,
           change: average === null ? null : cents(now - average),
-          percent: average ? Math.round(((now - average) / average) * 100) : null,
+          percent: average ? Math.round(((now - exactAverage) / exactAverage) * 100) : null,
         };
       })
       .sort(
