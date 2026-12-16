@@ -2354,7 +2354,17 @@ const budgetDisplay = (value, currency) =>
 // The DOM is updated first so React does not move the caret to the end.
 function groupAmountField(e, previous, currency) {
   const input = e.target,
-    { text, caret } = formatAmountInput(previous, input.value, input.selectionStart ?? input.value.length, currency);
+    inputType = e.nativeEvent?.inputType ?? "",
+    deletion = inputType.startsWith("deleteContentForward")
+      ? "forward"
+      : inputType.startsWith("delete") && "backward",
+    { text, caret } = formatAmountInput(
+      previous,
+      input.value,
+      input.selectionStart ?? input.value.length,
+      currency,
+      deletion || undefined,
+    );
   if (text !== input.value) {
     input.value = text;
     input.setSelectionRange(caret, caret);

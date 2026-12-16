@@ -37,3 +37,10 @@ test("a typed decimal comma is kept so validation can reject it", () => {
   assert.equal(type("1,5", "VND"), "1,5");
   assert.equal(formatAmountInput("12,50", "1250", 2, "EUR").text, "1,250");
 });
+
+test("deleting next to a separator removes the neighbouring digit", () => {
+  assert.deepEqual(formatAmountInput("1,234", "1234", 1, "VND", "forward"), { text: "134", caret: 1 });
+  assert.deepEqual(formatAmountInput("1,234", "1234", 1, "VND", "backward"), { text: "234", caret: 0 });
+  assert.deepEqual(formatAmountInput("12,345,678", "12345,678", 2, "VND", "forward"), { text: "1,245,678", caret: 3 });
+  assert.deepEqual(formatAmountInput("1,234", "1,24", 3, "VND", "forward"), { text: "124", caret: 2 });
+});
