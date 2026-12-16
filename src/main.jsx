@@ -2355,9 +2355,10 @@ const budgetDisplay = (value, currency) =>
 function groupAmountField(e, previous, currency) {
   const input = e.target,
     inputType = e.nativeEvent?.inputType ?? "",
-    deletion = inputType.startsWith("deleteContentForward")
-      ? "forward"
-      : inputType.startsWith("delete") && "backward",
+    deletion = {
+      deleteContentForward: "forward",
+      deleteContentBackward: "backward",
+    }[inputType],
     { text, caret } = formatAmountInput(
       previous,
       input.value,
