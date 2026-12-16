@@ -27,6 +27,11 @@ export function undoCategoryRemoval(current, before, after, from, to) {
     const row = current.transactions.find((t) => t.id === id);
     if (!sameData(row, { ...original, category: to })) fail();
   }
+  const movedRules = new Map((before.recurring || []).filter((r) => r.category === from).map((r) => [r.id, r]));
+  for (const [id, original] of movedRules) {
+    const rule = (current.recurring || []).find((r) => r.id === id);
+    if (!sameData(rule, { ...original, category: to })) fail();
+  }
   const budgets = structuredClone(current.budgets);
   for (const [month, limits] of Object.entries(before.budgets)) {
     if (!Object.hasOwn(limits, from)) continue;
@@ -48,6 +53,9 @@ export function undoCategoryRemoval(current, before, after, from, to) {
     categoryTypes,
     transactions: current.transactions.map((t) => moved.get(t.id) || t),
     budgets,
+    ...(current.recurring
+      ? { recurring: current.recurring.map((r) => movedRules.get(r.id) || r) }
+      : {}),
   };
 }
 export function addCategory(ledger, name, type = "expense") {
@@ -118,5 +126,12 @@ export function changeCategory(
       t.category === oldName ? { ...t, category: newName } : t,
     ),
     budgets,
+    ...(ledger.recurring
+      ? {
+          recurring: ledger.recurring.map((r) =>
+            r.category === oldName ? { ...r, category: newName } : r,
+          ),
+        }
+      : {}),
   };
 }

@@ -177,6 +177,19 @@ function salvageLedger(value) {
       }
     }
   }
+  if (Array.isArray(value?.recurring)) {
+    ledger.recurring = [];
+    for (const rule of value.recurring.slice(0, 200)) {
+      try {
+        const record = validateLedger({ ...ledger, transactions: [], recurring: [rule] })
+          .recurring[0];
+        if (ledger.recurring.some((r) => r.id === record.id)) throw Error();
+        ledger.recurring.push(record);
+      } catch {
+        skipped++;
+      }
+    }
+  } else if (value?.recurring !== undefined) skipped++;
   return { ledger, skipped };
 }
 function conflict() {
@@ -189,10 +202,10 @@ function mergeValue(base, next, latest) {
   if (!equal(base, latest) && !equal(next, latest)) conflict();
   return next;
 }
-function mergeLedger(base, next, latest) {
-  const records = new Map(latest.transactions.map((t) => [t.id, t]));
-  const before = new Map(base.transactions.map((t) => [t.id, t]));
-  const after = new Map(next.transactions.map((t) => [t.id, t]));
+function mergeRecords(base, next, latest) {
+  const records = new Map(latest.map((t) => [t.id, t]));
+  const before = new Map(base.map((t) => [t.id, t]));
+  const after = new Map(next.map((t) => [t.id, t]));
   for (const id of new Set([...before.keys(), ...after.keys()])) {
     const old = before.get(id),
       wanted = after.get(id),
@@ -202,6 +215,11 @@ function mergeLedger(base, next, latest) {
     if (wanted) records.set(id, wanted);
     else records.delete(id);
   }
+  return records;
+}
+function mergeLedger(base, next, latest) {
+  const records = mergeRecords(base.transactions, next.transactions, latest.transactions);
+  const rules = mergeRecords(base.recurring || [], next.recurring || [], latest.recurring || []);
   const budgets = structuredClone(latest.budgets);
   for (const month of new Set([
     ...Object.keys(base.budgets),
@@ -245,7 +263,7 @@ function mergeLedger(base, next, latest) {
     if (type) categoryTypes[name] = type;
   }
   if (
-    [...records.values()].some((t) => !names.includes(t.category)) ||
+    [...records.values(), ...rules.values()].some((t) => !names.includes(t.category)) ||
     Object.values(budgets).some((values) =>
       Object.keys(values).some((name) => !names.includes(name)),
     )
@@ -260,6 +278,9 @@ function mergeLedger(base, next, latest) {
     budgets,
     categories: names,
     categoryTypes,
+    ...(rules.size || [base, next, latest].some((l) => l.recurring)
+      ? { recurring: [...rules.values()] }
+      : {}),
   });
 }
 export function mergeState(

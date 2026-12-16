@@ -41,6 +41,7 @@ import {
   TrendingDown,
   ChartLine,
   CircleHelp,
+  Repeat,
 } from "lucide-react";
 import {
   categories,
@@ -95,6 +96,16 @@ import {
   appendConfirmedImport,
   undoImport,
 } from "./ledger-actions.mjs";
+import {
+  frequencies,
+  dueDates,
+  ruleFromTransaction,
+  addRecurring,
+  applyOccurrences,
+  undoOccurrences,
+  removeRecurring,
+  restoreRecurring,
+} from "./recurring.mjs";
 import CSVImportModal from "./ImportModal.jsx";
 import LiveMessage from "./LiveMessage.jsx";
 import { queueCurrencyNotice, currencyNoticeText } from "./currency-notices.mjs";
@@ -191,6 +202,8 @@ function App({ initialSnapshot }) {
   const undoFocusRestore = useRef(null);
   const undoPending = useRef(false);
   const deletePending = useRef(new Set());
+  const recurringPending = useRef(false);
+  const [recurringBusy, setRecurringBusy] = useState(false);
   const returnedActivation = useRef(null);
   const storeRef = useRef(store);
   const undoActionsRef = useRef(undoActions);
@@ -634,7 +647,7 @@ function App({ initialSnapshot }) {
     d.setMonth(d.getMonth() + n);
     setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
   }
-  async function saveTransaction(t, original, { another = false, openedEpoch, enteredCurrency } = {}) {
+  async function saveTransaction(t, original, { another = false, openedEpoch, enteredCurrency, repeat } = {}) {
     // Legacy imported rows acquire their pre-edit identity before fields change.
     if (original && (original.reference || original.importSource))
       t = withImportSource(t, original);
@@ -657,6 +670,7 @@ function App({ initialSnapshot }) {
         } else {
           assertNewTransactionReview(ledgerEpoch(latest, mode), openedEpoch);
           next = appendNewTransaction(target, t, enteredCurrency);
+          if (repeat) next = addRecurring(next, ruleFromTransaction(t, repeat));
         }
         return { ...latest, mode, [mode]: next };
       },
@@ -664,7 +678,7 @@ function App({ initialSnapshot }) {
     if (saved) {
       const epoch = ledgerEpoch(saved, mode),
         message = editing ? "Transaction updated" : "Transaction added";
-      const feedback = `${message} · ${new Date(t.date + "T12:00:00").toLocaleDateString("en-US", { month: "long", year: "numeric" })}`;
+      const feedback = `${message} · ${new Date(t.date + "T12:00:00").toLocaleDateString("en-US", { month: "long", year: "numeric" })}${repeat ? ` · Repeats ${frequencies[repeat].toLowerCase()}` : ""}`;
       setMonth(t.date.slice(0, 7));
       // A still-open native dialog makes page-level notices inert. The form
       // owns this success feedback until it closes or the next submit begins.
@@ -681,6 +695,75 @@ function App({ initialSnapshot }) {
       }
       return { epoch, message: feedback };
     }
+  }
+  async function withRecurringLock(run) {
+    if (recurringPending.current) return;
+    recurringPending.current = true;
+    setRecurringBusy(true);
+    try {
+      return await run();
+    } finally {
+      recurringPending.current = false;
+      setRecurringBusy(false);
+    }
+  }
+  function handleRecurring(items, skip = false) {
+    return withRecurringLock(async () => {
+      const mode = store.mode,
+        reviewedCurrency = ledger.currency,
+        ids = new Set(items.map((i) => i.ruleId)),
+        first = (ledger.recurring || []).find((r) => r.id === items[0].ruleId);
+      let before = [], after = [], posted = [];
+      const saved = await mutateLatestLedger(mode, (latest) => {
+        if (!skip) assertTransactionCurrency(latest, reviewedCurrency);
+        const result = applyOccurrences(latest, items, { skip });
+        before = (latest.recurring || []).filter((r) => ids.has(r.id));
+        after = result.ledger.recurring.filter((r) => ids.has(r.id));
+        posted = result.posted;
+        return result.ledger;
+      });
+      if (!saved) return;
+      const epoch = ledgerEpoch(saved, mode),
+        when = new Date(items[0].date + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+      const text = skip
+        ? `Skipped “${first?.description}” for ${when}`
+        : items.length === 1
+          ? `Added “${first?.description}” for ${when}`
+          : `Added ${items.length} recurring transactions`;
+      notify(text, false, {
+        label: "Undo",
+        run: async () => {
+          const undone = await mutateLatestLedger(
+            mode,
+            (latest) => undoOccurrences(latest, before, after, posted),
+            epoch,
+          );
+          if (undone) notify(skip ? "Skip undone" : "Recurring transactions removed");
+          return Boolean(undone);
+        },
+      }, saved);
+    });
+  }
+  function stopRecurring(rule) {
+    return withRecurringLock(async () => {
+      const mode = store.mode,
+        index = (ledger.recurring || []).findIndex((r) => r.id === rule.id);
+      const saved = await mutateLatestLedger(mode, (latest) => removeRecurring(latest, rule));
+      if (!saved) return;
+      const epoch = ledgerEpoch(saved, mode);
+      notify(`Stopped “${rule.description}”. Past transactions are kept.`, false, {
+        label: "Undo",
+        run: async () => {
+          const undone = await mutateLatestLedger(
+            mode,
+            (latest) => restoreRecurring(latest, rule, index),
+            epoch,
+          );
+          if (undone) notify(`“${rule.description}” repeats again`);
+          return Boolean(undone);
+        },
+      }, saved);
+    });
   }
   async function removeTransaction(id, original) {
     const operation = `${store.mode}:${id}`;
@@ -1129,6 +1212,16 @@ function App({ initialSnapshot }) {
                     }
                   />
                 </section>
+                {!!ledger.recurring?.length && (
+                  <RecurringPanel
+                    rules={ledger.recurring}
+                    today={today()}
+                    fmt={fmt}
+                    busy={recurringBusy}
+                    onApply={handleRecurring}
+                    onStop={stopRecurring}
+                  />
+                )}
                 <div className="overview-grid">
                   <section className="panel cashflow-panel">
                     <div className="panel-heading">
@@ -1998,7 +2091,8 @@ function CategoryManager({ ledger, epoch, onSave }) {
       <h3>Your categories</h3>
       <p>
         Add, rename, or remove categories. Renaming updates existing
-        transactions and budgets; removing moves them to a category you choose.
+        transactions, budgets, and recurring items; removing moves them to a
+        category you choose.
       </p>
       <form
         className="category-add"
@@ -2038,7 +2132,7 @@ function CategoryManager({ ledger, epoch, onSave }) {
               <div className="category-editor">
                 {editing.remove ? (
                   <>
-                    <p>Move all “{c}” transactions and budgets to:</p>
+                    <p>Move all “{c}” transactions, budgets, and recurring items to:</p>
                     <select
                       aria-label="Replacement category"
                       value={replacement}
@@ -2226,6 +2320,103 @@ function TransactionList({ list, fmt, onEdit, full = false }) {
         </div>
       )}
     </>
+  );
+}
+function RecurringPanel({ rules, today, fmt, busy, onApply, onStop }) {
+  const due = rules.flatMap((r) => dueDates(r, today).map((date) => ({ ruleId: r.id, date })));
+  const more = (r) => dueDates(r, today, 61).length > 60,
+    anyMore = rules.some(more);
+  const ordered = [...rules].sort((a, b) =>
+    (a.next ?? "9999").localeCompare(b.next ?? "9999"),
+  );
+  const label = (d) =>
+    new Date(d + "T12:00:00").toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+  return (
+    <section className="panel recurring-panel" aria-labelledby="recurring-title">
+      <div className="panel-heading">
+        <div>
+          <h2 id="recurring-title">Recurring</h2>
+          <p>
+            {due.length
+              ? `${due.length}${anyMore ? "+" : ""} due. Nothing is added until you choose.`
+              : "Nothing due right now."}
+          </p>
+        </div>
+        {due.length > 1 || anyMore ? (
+          <button className="secondary" disabled={busy} onClick={() => onApply(due)}>
+            <Check aria-hidden="true" size={15} />
+            Add {anyMore ? "next" : "all"} {due.length}
+          </button>
+        ) : (
+          <span className="round-icon">
+            <Repeat aria-hidden="true" size={17} />
+          </span>
+        )}
+      </div>
+      <ul className="recurring-list">
+        {ordered.map((r) => {
+          const count = dueDates(r, today).length,
+            item = [{ ruleId: r.id, date: r.next }];
+          return (
+            <li key={r.id} className={count ? "due" : ""}>
+              <span className="recurring-name">
+                <CategoryIcon category={r.category} />
+                <span>
+                  <strong>{r.description}</strong>
+                  <span>
+                    {frequencies[r.frequency]} ·{" "}
+                    {r.next === null
+                      ? "Ended"
+                      : count
+                        ? `Due ${label(r.next)}${count > 1 ? ` (${count}${more(r) ? "+" : ""} due)` : ""}`
+                        : `Next ${label(r.next)}`}
+                  </span>
+                </span>
+              </span>
+              <strong className={`transaction-amount ${r.type === "income" ? "income" : ""}`}>
+                {r.type === "income" ? "+" : "−"}
+                {fmt(r.amount)}
+              </strong>
+              <span className="recurring-actions">
+                {count > 0 && (
+                  <>
+                    <button
+                      className="primary"
+                      disabled={busy}
+                      aria-label={`Add ${r.description} for ${label(r.next)}`}
+                      onClick={() => onApply(item)}
+                    >
+                      Add
+                    </button>
+                    <button
+                      className="secondary"
+                      disabled={busy}
+                      aria-label={`Skip ${r.description} for ${label(r.next)}`}
+                      onClick={() => onApply(item, true)}
+                    >
+                      Skip
+                    </button>
+                  </>
+                )}
+                <button
+                  className="icon-button"
+                  disabled={busy}
+                  aria-label={`Stop repeating ${r.description}`}
+                  title="Stop repeating"
+                  onClick={() => onStop(r)}
+                >
+                  <Trash2 aria-hidden="true" size={15} />
+                </button>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 function BudgetMeter({ category, limit, spent, fmt }) {
@@ -2942,14 +3133,15 @@ function TransactionModal({
     [reviewedEpoch, setReviewedEpoch] = useState(epoch),
     [error, setError] = useState({}),
     [saving, setSaving] = useState(false),
-    [saveNotice, setSaveNotice] = useState(null);
+    [saveNotice, setSaveNotice] = useState(null),
+    [repeat, setRepeat] = useState("");
   const original = useRef(transaction),
     initial = useRef(form),
     submission = useRef({ pending: false, completed: null }),
     amountInput = useRef(null),
     draftEpoch = useRef(epoch),
     remembered = useRef({ [form.type]: form.category });
-  const dirty = JSON.stringify(form) !== JSON.stringify(initial.current);
+  const dirty = JSON.stringify(form) !== JSON.stringify(initial.current) || repeat !== "";
   // A currency notification must not relabel/reinterpret a populated draft.
   // Clearing the amount starts a new entry; otherwise confirmation is explicit.
   useLayoutEffect(() => {
@@ -3037,7 +3229,7 @@ function TransactionModal({
           note: form.note.trim(),
         },
         original.current,
-        { another, openedEpoch: draftEpoch.current, enteredCurrency: amountCurrency },
+        { another, openedEpoch: draftEpoch.current, enteredCurrency: amountCurrency, repeat: transaction ? undefined : repeat || undefined },
       );
       if (saved) submission.current.completed = form.id;
       if (saved && another) {
@@ -3054,6 +3246,7 @@ function TransactionModal({
         };
         initial.current = next;
         setForm(next);
+        setRepeat("");
         setSaveNotice({ id: crypto.randomUUID(), text: saved.message, polite: true });
       }
     } finally {
@@ -3259,6 +3452,22 @@ function TransactionModal({
                 )}
               </label>
             </div>
+            {!transaction && (
+              <label className="field">
+                Repeats
+                <select value={repeat} onChange={(e) => setRepeat(e.target.value)} aria-describedby={repeat ? "repeat-help" : undefined}>
+                  <option value="">Does not repeat</option>
+                  <option value="weekly">Every week</option>
+                  <option value="monthly">Every month</option>
+                  <option value="yearly">Every year</option>
+                </select>
+                {repeat && (
+                  <span id="repeat-help" className="helper">
+                    Next dates appear on Overview to add or skip. Nothing is added automatically.
+                  </span>
+                )}
+              </label>
+            )}
             <label className="field">
               Note <span className="optional">optional</span>
               <textarea
