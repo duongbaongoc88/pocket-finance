@@ -64,6 +64,7 @@ import {
   validDate,
   categoriesForType,
   parseEntryAmount,
+  formatAmountInput,
   entryAmountError,
   hasLeadingPlus,
   budgetLimitMax,
@@ -696,6 +697,44 @@ function App({ initialSnapshot }) {
       return { epoch, message: feedback };
     }
   }
+  async function chooseCurrency(currency) {
+    // Same-value synthetic events are not a first change.
+    if (currency === (pendingCurrency ?? ledger.currency)) return;
+    const mode = store.mode,
+      id = ++currencyRequestNumber.current;
+    // A controlled select must update synchronously. Waiting
+    // for the storage lock reverts its native value first,
+    // producing spurious old-currency accessibility events.
+    setCurrencySelection({ currency, mode, id });
+    try {
+      let fromCurrency;
+      const saved = await mutateLatestLedger(mode, (latest) => {
+        // Remember the actual committed predecessor, not a
+        // potentially stale or pending select value.
+        fromCurrency = latest.currency;
+        return { ...latest, currency };
+      });
+      if (!saved) return;
+      const text = currencyNoticeText([{ id, currency, fromCurrency }]);
+      setNotice({ text, error: false, kind: "currency", currencyRequestId: id });
+      // Only unpublished changes form the next first/newest
+      // burst; a recent spoken head is not a new first change.
+      const announcement = {
+        id,
+        currency,
+        fromCurrency,
+        requestedAt: Date.now(),
+        text,
+      };
+      setCurrencyAnnouncements((queue) =>
+        queueCurrencyNotice(queue, announcement, publishedCurrencyIds.current),
+      );
+    } finally {
+      setCurrencySelection((selection) =>
+        selection?.id === id ? null : selection,
+      );
+    }
+  }
   async function withRecurringLock(run) {
     if (recurringPending.current) return;
     recurringPending.current = true;
@@ -1142,11 +1181,33 @@ function App({ initialSnapshot }) {
                     <ChevronRight aria-hidden="true" size={17} />
                   </button>
                 </div>
-                <div className="period-note">
-                  <span className="live-dot" />{" "}
-                  {month === monthKey()
-                    ? sorted.some((t) => t.date > today()) ? "Full month (includes upcoming)" : "This month so far"
-                    : "Monthly overview"}
+                <div className="period-side">
+                  <div className="period-note">
+                    <span className="live-dot" />{" "}
+                    {month === monthKey()
+                      ? sorted.some((t) => t.date > today()) ? "Full month (includes upcoming)" : "This month so far"
+                      : "Monthly overview"}
+                  </div>
+                  {page === "overview" && (
+                    <label className="currency-picker">
+                      <span>Currency</span>
+                      <select
+                        value={pendingCurrency ?? ledger.currency}
+                        aria-busy={pendingCurrency !== null}
+                        aria-describedby="currency-picker-help"
+                        onChange={(e) => chooseCurrency(e.target.value)}
+                      >
+                        {currencyChoices.map(([code, name]) => (
+                          <option key={code} value={code}>{code} — {name}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {page === "overview" && (
+                    <span id="currency-picker-help" className="sr-only">
+                      Changes the label only; amounts are not converted.
+                    </span>
+                  )}
                 </div>
               </div>
             )}
@@ -1554,50 +1615,11 @@ function App({ initialSnapshot }) {
                     <select
                       value={pendingCurrency ?? ledger.currency}
                       aria-busy={pendingCurrency !== null}
-                      onChange={async (e) => {
-                        const currency = e.target.value;
-                        // Same-value synthetic events are not a first change.
-                        if (currency === (pendingCurrency ?? ledger.currency)) return;
-                        const mode = store.mode,
-                          id = ++currencyRequestNumber.current;
-                        // A controlled select must update synchronously. Waiting
-                        // for the storage lock reverts its native value first,
-                        // producing spurious old-currency accessibility events.
-                        setCurrencySelection({ currency, mode, id });
-                        try {
-                          let fromCurrency;
-                          const saved = await mutateLatestLedger(mode, (latest) => {
-                            // Remember the actual committed predecessor, not a
-                            // potentially stale or pending select value.
-                            fromCurrency = latest.currency;
-                            return { ...latest, currency };
-                          });
-                          if (!saved) return;
-                          const text = currencyNoticeText([{ id, currency, fromCurrency }]);
-                          setNotice({ text, error: false, kind: "currency", currencyRequestId: id });
-                          // Only unpublished changes form the next first/newest
-                          // burst; a recent spoken head is not a new first change.
-                          const announcement = {
-                            id,
-                            currency,
-                            fromCurrency,
-                            requestedAt: Date.now(),
-                            text,
-                          };
-                          setCurrencyAnnouncements((queue) =>
-                            queueCurrencyNotice(queue, announcement, publishedCurrencyIds.current),
-                          );
-                        } finally {
-                          setCurrencySelection((selection) =>
-                            selection?.id === id ? null : selection,
-                          );
-                        }
-                      }}
+                      onChange={(e) => chooseCurrency(e.target.value)}
                     >
-                      <option value="VND">VND — Vietnamese đồng</option>
-                      <option value="USD">USD — US dollar</option>
-                      <option value="EUR">EUR — Euro</option>
-                      <option value="GBP">GBP — British pound</option>
+                      {currencyChoices.map(([code, name]) => (
+                        <option key={code} value={code}>{code} — {name}</option>
+                      ))}
                     </select>
                   </label>
                   <p className="helper">
@@ -2322,6 +2344,40 @@ function TransactionList({ list, fmt, onEdit, full = false }) {
     </>
   );
 }
+const budgetDisplay = (value, currency) =>
+  typeof value === "number"
+    ? new Intl.NumberFormat("en-US", {
+        maximumFractionDigits: currency === "VND" ? 0 : 2,
+      }).format(value)
+    : (value ?? "");
+// Regroup thousands as the user types, keeping the caret after the same digit.
+// The DOM is updated first so React does not move the caret to the end.
+function groupAmountField(e, previous, currency) {
+  const input = e.target,
+    inputType = e.nativeEvent?.inputType ?? "",
+    deletion = {
+      deleteContentForward: "forward",
+      deleteContentBackward: "backward",
+    }[inputType],
+    { text, caret } = formatAmountInput(
+      previous,
+      input.value,
+      input.selectionStart ?? input.value.length,
+      currency,
+      deletion || undefined,
+    );
+  if (text !== input.value) {
+    input.value = text;
+    input.setSelectionRange(caret, caret);
+  }
+  return text;
+}
+const currencyChoices = [
+  ["VND", "Vietnamese đồng"],
+  ["USD", "US dollar"],
+  ["EUR", "Euro"],
+  ["GBP", "British pound"],
+];
 function RecurringPanel({ rules, today, fmt, busy, onApply, onStop }) {
   const due = rules.flatMap((r) => dueDates(r, today).map((date) => ({ ruleId: r.id, date })));
   const more = (r) => dueDates(r, today, 61).length > 60,
@@ -3119,7 +3175,10 @@ function TransactionModal({
   onDelete,
 }) {
   const [form, setForm] = useState(
-      transaction || {
+      (transaction && {
+        ...transaction,
+        amount: formatAmountInput("", String(transaction.amount), 0, currency).text,
+      }) || {
         id: crypto.randomUUID(),
         type: "expense",
         amount: "",
@@ -3311,7 +3370,7 @@ function TransactionModal({
               <input
                 ref={amountInput}
                 type="text"
-                inputMode="decimal"
+                inputMode={amountCurrency === "VND" ? "numeric" : "decimal"}
                 min={amountCurrency === "VND" ? "1" : "0.01"}
                 max="1000000000000000"
                 step={amountCurrency === "VND" ? "1" : "0.01"}
@@ -3320,7 +3379,9 @@ function TransactionModal({
                 value={form.amount}
                 aria-invalid={!!error.amount}
                 aria-describedby={error.amount ? "amount-error" : undefined}
-                onChange={(e) => change("amount", e.target.value)}
+                onChange={(e) =>
+                  change("amount", groupAmountField(e, form.amount, amountCurrency))
+                }
               />
               {error.amount && (
                 <span id="amount-error" className="error-text">
@@ -3329,8 +3390,8 @@ function TransactionModal({
               )}
               <span className="helper">
                 {amountCurrency === "VND"
-                  ? "Whole đồng; 1,500,000 or 1.500.000 both work."
-                  : "Use a dot for decimals, e.g. 1,234.56."}
+                  ? "Whole đồng; commas are added as you type."
+                  : "Commas are added as you type; use a dot for decimals, e.g. 1,234.56."}
                 {form.type === "expense"
                   ? " Enter the amount with or without a minus sign."
                   : " Enter a positive income amount; a leading + is optional."}
@@ -3622,21 +3683,20 @@ function BudgetModal({
                 name={c}
                 autoFocus={c === category}
                 type="text"
-                inputMode="decimal"
+                inputMode={currency === "VND" ? "numeric" : "decimal"}
                 min="0"
                 max={budgetLimitMax(currency)}
                 step={currency === "VND" ? "1" : "0.01"}
                 placeholder="No limit"
-                value={
-                  typeof values[c] === "number"
-                    ? new Intl.NumberFormat("en-US", {
-                        maximumFractionDigits: currency === "VND" ? 0 : 2,
-                      }).format(values[c])
-                    : (values[c] ?? "")
-                }
+                value={budgetDisplay(values[c], currency)}
                 aria-invalid={!!errors[c]}
                 aria-describedby={errors[c] ? `budget-error-${categoryNames.indexOf(c)}` : undefined}
-                onChange={(e) => setValues({ ...values, [c]: e.target.value })}
+                onChange={(e) =>
+                  setValues({
+                    ...values,
+                    [c]: groupAmountField(e, budgetDisplay(values[c], currency), currency),
+                  })
+                }
                 onBlur={(e) => {
                   const n = parseEntryAmount(values[c], currency);
                   const error = budgetLimitError(values[c], currency);

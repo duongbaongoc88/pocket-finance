@@ -126,6 +126,36 @@ export function parseEntryAmount(value, currency) {
   if (usesDotThousands(text)) text = text.replaceAll(".", "");
   return parseAmount(text);
 }
+// Live thousands grouping for amount fields. Commas the user typed (for
+// example a decimal comma like 12,50) are left alone so validation can explain
+// them instead of silently changing the amount.
+export function formatAmountInput(previous, text, caret = String(text ?? "").length, currency = "VND", deletion) {
+  let value = String(text ?? "");
+  const commas = (v) => (String(v ?? "").match(/,/g) || []).length,
+    digits = (v) => String(v ?? "").replaceAll(",", "");
+  // Deleting only a separator would be undone by regrouping, so delete the
+  // digit beside it instead (deletion: "forward" for Delete, else Backspace).
+  if (deletion && value.length < String(previous ?? "").length && digits(value) === digits(previous)) {
+    if (deletion === "forward") {
+      const i = value.slice(caret).search(/\d/);
+      if (i >= 0) value = value.slice(0, caret + i) + value.slice(caret + i + 1);
+    } else {
+      const i = value.slice(0, caret).search(/\d\D*$/);
+      if (i >= 0) [value, caret] = [value.slice(0, i) + value.slice(i + 1), i];
+    }
+  }
+  const m = value.match(currency === "VND" ? /^([+-]?)([\d,]*)$/ : /^([+-]?)([\d,]*)(\.\d{0,2})?$/);
+  if (!m || commas(value) > commas(previous)) return { text: value, caret };
+  // Keep a typed comma (12,5 → 12,50) until the user removes it.
+  if (commas(value) && !/^[+-]?\d{1,3}(,\d{3})*(\.\d*)?$/.test(String(previous ?? "")))
+    return { text: value, caret };
+  const [, sign, whole, fraction = ""] = m;
+  const next = sign + whole.replaceAll(",", "").replace(/\B(?=(\d{3})+(?!\d))/g, ",") + fraction;
+  const keep = value.slice(0, caret).replaceAll(",", "").length;
+  let pos = 0;
+  for (let seen = 0; pos < next.length && seen < keep; pos++) if (next[pos] !== ",") seen++;
+  return { text: next, caret: pos };
+}
 export const budgetLimitMax = (currency) =>
   currency === "VND" ? 1e15 : 999999999999.99;
 export function budgetLimitError(value, currency) {
