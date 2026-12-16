@@ -3380,7 +3380,6 @@ textarea {
     justify-content: flex-end;
   }
 }
-||||||| b4e94f8
 .trends-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr);
