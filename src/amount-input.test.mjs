@@ -30,3 +30,10 @@ test("typed commas, dot thousands and other text are left for validation", () =>
   assert.equal(formatAmountInput("", "abc", 3).text, "abc");
   assert.equal(formatAmountInput("", "", 0).text, "");
 });
+
+test("a typed decimal comma is kept so validation can reject it", () => {
+  assert.equal(type("12,50", "EUR"), "12,50");
+  assert.equal(parseEntryAmount(type("12,50", "EUR"), "EUR"), null);
+  assert.equal(type("1,5", "VND"), "1,5");
+  assert.equal(formatAmountInput("12,50", "1250", 2, "EUR").text, "1,250");
+});

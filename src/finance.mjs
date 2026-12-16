@@ -134,6 +134,9 @@ export function formatAmountInput(previous, text, caret = String(text ?? "").len
     commas = (v) => (String(v ?? "").match(/,/g) || []).length;
   const m = value.match(currency === "VND" ? /^([+-]?)([\d,]*)$/ : /^([+-]?)([\d,]*)(\.\d{0,2})?$/);
   if (!m || commas(value) > commas(previous)) return { text: value, caret };
+  // Keep a typed comma (12,5 → 12,50) until the user removes it.
+  if (commas(value) && !/^[+-]?\d{1,3}(,\d{3})*(\.\d*)?$/.test(String(previous ?? "")))
+    return { text: value, caret };
   const [, sign, whole, fraction = ""] = m;
   const next = sign + whole.replaceAll(",", "").replace(/\B(?=(\d{3})+(?!\d))/g, ",") + fraction;
   const keep = value.slice(0, caret).replaceAll(",", "").length;
