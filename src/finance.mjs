@@ -126,6 +126,21 @@ export function parseEntryAmount(value, currency) {
   if (usesDotThousands(text)) text = text.replaceAll(".", "");
   return parseAmount(text);
 }
+// Live thousands grouping for amount fields. Commas the user typed (for
+// example a decimal comma like 12,50) are left alone so validation can explain
+// them instead of silently changing the amount.
+export function formatAmountInput(previous, text, caret = String(text ?? "").length, currency = "VND") {
+  const value = String(text ?? ""),
+    commas = (v) => (String(v ?? "").match(/,/g) || []).length;
+  const m = value.match(currency === "VND" ? /^([+-]?)([\d,]*)$/ : /^([+-]?)([\d,]*)(\.\d{0,2})?$/);
+  if (!m || commas(value) > commas(previous)) return { text: value, caret };
+  const [, sign, whole, fraction = ""] = m;
+  const next = sign + whole.replaceAll(",", "").replace(/\B(?=(\d{3})+(?!\d))/g, ",") + fraction;
+  const keep = value.slice(0, caret).replaceAll(",", "").length;
+  let pos = 0;
+  for (let seen = 0; pos < next.length && seen < keep; pos++) if (next[pos] !== ",") seen++;
+  return { text: next, caret: pos };
+}
 export const budgetLimitMax = (currency) =>
   currency === "VND" ? 1e15 : 999999999999.99;
 export function budgetLimitError(value, currency) {
