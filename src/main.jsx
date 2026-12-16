@@ -38,6 +38,8 @@ import {
   Inbox,
   Target,
   TrendingUp,
+  TrendingDown,
+  ChartLine,
   CircleHelp,
 } from "lucide-react";
 import {
@@ -97,6 +99,13 @@ import CSVImportModal from "./ImportModal.jsx";
 import LiveMessage from "./LiveMessage.jsx";
 import { queueCurrencyNotice, currencyNoticeText } from "./currency-notices.mjs";
 import { ledgerStorage } from "./persistence.mjs";
+import {
+  monthsEnding,
+  monthlyTrend,
+  trackedRows,
+  trendSummary,
+  categoryComparison,
+} from "./trends.mjs";
 import "./style.css";
 
 const categoryIcons = {
@@ -117,6 +126,7 @@ const navItems = [
   ["overview", "Overview", LayoutDashboard],
   ["transactions", "Transactions", ArrowLeftRight],
   ["budgets", "Budgets", ChartNoAxesCombined],
+  ["trends", "Trends", ChartLine],
   ["settings", "Settings", Settings],
 ];
 function initialState(snapshot) {
@@ -144,6 +154,7 @@ function App({ initialSnapshot }) {
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all"),
     [categoryFilter, setCategoryFilter] = useState("all"),
+    [trendSpan, setTrendSpan] = useState(6),
     [recoveryDownloadRequested, setRecoveryDownloadRequested] = useState(false),
     [recoveryExported, setRecoveryExported] = useState(false);
   const ledger = store[store.mode],
@@ -989,6 +1000,8 @@ function App({ initialSnapshot }) {
                       ? "Every little detail."
                       : page === "budgets"
                         ? "Make room for what matters."
+                        : page === "trends"
+                          ? "See how things change."
                         : "Make yourself at home."}
                 </h1>
                 <p>
@@ -998,6 +1011,8 @@ function App({ initialSnapshot }) {
                       ? "Your income and spending, all in one place."
                       : page === "budgets"
                         ? "A little intention today. More possibilities tomorrow."
+                        : page === "trends"
+                          ? "Your months side by side, so patterns are easier to spot."
                         : "Your preferences, your data, your peace of mind."}
                 </p>
               </div>
@@ -1341,6 +1356,19 @@ function App({ initialSnapshot }) {
                   Showing {monthName}. CSV exports include all months.
                 </div>
               </section>
+            )}
+            {page === "trends" && (
+              <Trends
+                transactions={ledger.transactions}
+                month={month}
+                span={trendSpan}
+                onSpan={setTrendSpan}
+                fmt={fmt}
+                onCategory={(name) => {
+                  jumpTransactions();
+                  setCategoryFilter(name);
+                }}
+              />
             )}
             {page === "budgets" && (
               <>
@@ -2322,6 +2350,269 @@ function Cashflow({ transactions, month, monthName, fmt }) {
             ))}
           </tbody>
         </table>
+      </div>
+    </>
+  );
+}
+const monthLabel = (month, long = false) =>
+  new Date(month + "-01T12:00:00").toLocaleDateString(
+    "en-US",
+    long === "short"
+      ? { month: "short", year: "numeric" }
+      : long
+        ? { month: "long", year: "numeric" }
+        : { month: "short" },
+  );
+function Trends({ transactions, month, span, onSpan, fmt, onCategory }) {
+  const months = monthsEnding(month, span),
+    rows = monthlyTrend(transactions, months),
+    summary = trendSummary(rows),
+    comparison = categoryComparison(transactions, month, months.slice(0, -1)),
+    earlier = trackedRows(rows.slice(0, -1)),
+    current = rows.at(-1),
+    max = Math.max(...rows.flatMap((r) => [r.income, r.spending]), 1),
+    range = `${monthLabel(months[0], true)} – ${monthLabel(month, true)}`,
+    inProgress = month === monthKey(),
+    tracked = `Averaged over ${summary.months} tracked month${summary.months === 1 ? "" : "s"}`;
+  const usualSpending = earlier.length
+    ? earlier.reduce((sum, r) => sum + r.spending, 0) / earlier.length
+    : 0;
+  const spendingChange = usualSpending
+    ? Math.round(((current.spending - usualSpending) / usualSpending) * 100)
+    : null;
+  const toggle = (
+    <div className="span-toggle" role="group" aria-label="Trend period">
+      {[6, 12].map((n) => (
+        <button
+          key={n}
+          aria-pressed={span === n}
+          className={span === n ? "active" : ""}
+          onClick={() => onSpan(n)}
+        >
+          {n} months
+        </button>
+      ))}
+    </div>
+  );
+  if (!summary.months)
+    return (
+      <section className="panel trends-empty">
+        <div className="panel-heading">
+          <div>
+            <h2>Month by month</h2>
+            <p>{range}</p>
+          </div>
+          {toggle}
+        </div>
+        <div className="empty-state chart-empty">
+          <ChartLine aria-hidden="true" size={32} />
+          <h3>No trends yet.</h3>
+          <p>
+            Record transactions in this period, or pick a later month, to see
+            how your months compare.
+          </p>
+        </div>
+      </section>
+    );
+  return (
+    <>
+      <section className="stats-grid trends-stats" aria-label="Period summary">
+        <div className="stat-card balance-card">
+          <div className="stat-top">
+            <span>{summary.saved < 0 ? "Overspent in this period" : "Saved in this period"}</span>
+            <Wallet aria-hidden="true" size={19} />
+          </div>
+          <div className="stat-value">{fmt(Math.abs(summary.saved))}</div>
+          <div className="stat-foot">Income minus expenses · {summary.months} mo</div>
+        </div>
+        <Stat
+          label="Average money in"
+          value={fmt(summary.averageIncome)}
+          icon={ArrowDownLeft}
+          tone="green"
+          foot={tracked}
+        />
+        <Stat
+          label="Average money out"
+          value={fmt(summary.averageSpending)}
+          icon={ArrowUpRight}
+          tone="orange"
+          foot={tracked}
+        />
+        <Stat
+          label="Savings rate"
+          value={summary.rate === null ? "—" : `${summary.rate}%`}
+          icon={TrendingUp}
+          tone="blue"
+          foot={summary.rate === null ? "Add income to see your rate" : "Of income in this period"}
+        />
+      </section>
+      <div className="trends-grid">
+        <section className="panel trend-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Month by month</h2>
+              <p>{range}</p>
+            </div>
+            {toggle}
+          </div>
+          <div className="chart-legend trend-legend">
+            <span>
+              <i className="in" />
+              Income
+            </span>
+            <span>
+              <i className="out" />
+              Expenses
+            </span>
+          </div>
+          {/* The visible table below is the single accessible source of amounts. */}
+          <div className={`cashflow-chart trend-chart span-${span}`} aria-hidden="true">
+            <div className="chart-axis">
+              {[1, 0.75, 0.5, 0.25, 0].map((x) => (
+                <span key={x}>{fmt(max * x, true)}</span>
+              ))}
+            </div>
+            <div className="chart-plot">
+              <div className="grid-lines">
+                {[0, 1, 2, 3, 4].map((x) => (
+                  <i key={x} />
+                ))}
+              </div>
+              <div className="bar-groups">
+                {rows.map((r) => (
+                  <div className={`bar-group ${r.month === month ? "current" : ""}`} key={r.month}>
+                    <div className="bars">
+                      {[
+                        ["income", r.income],
+                        ["expense", r.spending],
+                      ].map(([type, value]) => (
+                        <div
+                          className={`chart-bar ${type}`}
+                          key={type}
+                          style={{
+                            height: `${(value / max) * 100}%`,
+                            minHeight: value ? 3 : 0,
+                          }}
+                        >
+                          <span className="bar-tooltip">
+                            {monthLabel(r.month, true)} {type}
+                            <strong>{fmt(value)}</strong>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <span className="bar-label">{monthLabel(r.month)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div className="cashflow-data">
+            <table className="cashflow-table trend-table">
+              <caption>Monthly amounts · {range}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Month</th>
+                  <th scope="col">Income</th>
+                  <th scope="col">Expenses</th>
+                  <th scope="col">Left</th>
+                </tr>
+              </thead>
+              <tbody>
+                {trackedRows(rows).reverse().map((r) => (
+                  <tr key={r.month}>
+                    <th scope="row">{monthLabel(r.month, "short")}</th>
+                    <td>{fmt(r.income)}</td>
+                    <td>{fmt(r.spending)}</td>
+                    <td className={r.balance < 0 ? "negative" : undefined}>
+                      {fmt(r.balance)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="chart-bottom">
+            <span>
+              <span className="tiny-icon" aria-hidden="true">
+                {spendingChange > 0 ? <TrendingUp size={14} /> : <TrendingDown size={14} />}
+              </span>
+              {spendingChange === null
+                ? "Keep tracking to compare months."
+                : spendingChange === 0
+                  ? `${inProgress ? "Spending so far" : "Spending"} matches your monthly average.`
+                  : `${inProgress ? "Spending so far" : "Spending"} is ${Math.abs(spendingChange)}% ${spendingChange > 0 ? "above" : "below"} your monthly average.`}
+            </span>
+          </div>
+        </section>
+        <section className="panel compare-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Compared with your usual</h2>
+              <p>
+                {monthLabel(month, true)}
+                {inProgress ? " so far" : ""} vs. the average of
+                {comparison.baselineMonths
+                  ? ` the ${comparison.baselineMonths} earlier tracked month${comparison.baselineMonths === 1 ? "" : "s"}`
+                  : " earlier months"}
+                .
+              </p>
+            </div>
+          </div>
+          {comparison.rows.length ? (
+            <table className="compare-table">
+              <caption className="sr-only">
+                Spending by category compared with the monthly average
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Category</th>
+                  <th scope="col">This month</th>
+                  <th scope="col">Average</th>
+                </tr>
+              </thead>
+              <tbody>
+                {comparison.rows.map((r) => (
+                  <tr key={r.category}>
+                    <th scope="row">
+                      <button
+                        className="compare-category"
+                        onClick={() => onCategory(r.category)}
+                        aria-label={`${r.category}: show ${monthLabel(month, true)} transactions`}
+                      >
+                        <CategoryIcon category={r.category} />
+                        <span>{r.category}</span>
+                      </button>
+                    </th>
+                    <td>
+                      {fmt(r.current)}
+                      {r.change !== null && r.change !== 0 && (
+                        <span className={`change ${r.change > 0 ? "up" : "down"}`}>
+                          {r.change > 0 ? (
+                            <ArrowUpRight aria-hidden="true" size={13} />
+                          ) : (
+                            <ArrowDownLeft aria-hidden="true" size={13} />
+                          )}
+                          {r.change > 0 ? "+" : "−"}
+                          {r.percent === null
+                            ? fmt(Math.abs(r.change), true)
+                            : `${Math.abs(r.percent)}%`}
+                        </span>
+                      )}
+                    </td>
+                    <td>{r.average === null ? "—" : fmt(r.average)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <div className="small-empty">
+              <Inbox aria-hidden="true" size={28} />
+              <p>No spending in this period yet.</p>
+            </div>
+          )}
+        </section>
       </div>
     </>
   );
