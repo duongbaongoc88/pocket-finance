@@ -54,3 +54,23 @@ test("saved category lists gain Loan payment once", () => {
   assert.deepEqual(custom.categories, ["loan payment", "Other"]);
   assert.equal(validateLedger({ version: 1, currency: "VND", transactions: [], budgets: {} }).categories, undefined);
 });
+
+test("Undo restores an undescribed transaction beside a different one", async () => {
+  const { restoreDeletedTransaction } = await import("./ledger-actions.mjs");
+  const base = { version: 1, currency: "VND", transactions: [], budgets: {} };
+  const deleted = { id: "a", date: "2026-12-01", type: "expense", amount: 100000, description: "", category: "Transport", note: "" };
+  const other = { ...deleted, id: "b", category: "Food & drinks" };
+  const restored = restoreDeletedTransaction({ ...base, transactions: [other] }, deleted, new Set());
+  assert.equal(restored.transactions.length, 2);
+  const same = { ...deleted, id: "c" };
+  assert.equal(restoreDeletedTransaction({ ...base, transactions: [same] }, deleted, new Set()).transactions.length, 1);
+});
+
+test("repeat imports match on bank reference without descriptions", async () => {
+  const { deduplicate } = await import("./finance.mjs");
+  const first = { id: "a", date: "2026-12-01", type: "expense", amount: 100000, description: "Grab ride", category: "Transport", reference: "TX-1" };
+  const again = { ...first, id: "b", description: "" };
+  assert.equal(deduplicate([again], [first]).skipped, 1);
+  assert.equal(deduplicate([{ ...again, reference: "TX-2" }], [first]).skipped, 0);
+  assert.equal(deduplicate([{ ...again, reference: undefined }], [{ ...first, reference: undefined }]).skipped, 0);
+});

@@ -16,7 +16,9 @@ export function restoreDeletedTransaction(
     ledger.transactions.some(
       (t) =>
         t.id === deleted.id ||
-        (!originalIds.has(t.id) && sameImportedTransaction(t, deleted)),
+        (!originalIds.has(t.id) &&
+          sameImportedTransaction(t, deleted) &&
+          (deleted.description || t.category === deleted.category)),
     )
   )
     return ledger;
