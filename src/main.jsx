@@ -107,6 +107,7 @@ import {
   removeRecurring,
   restoreRecurring,
 } from "./recurring.mjs";
+import { budgetMonth, budgetHistory, suggestedBudget } from "./budget-review.mjs";
 import CSVImportModal from "./ImportModal.jsx";
 import LiveMessage from "./LiveMessage.jsx";
 import { queueCurrencyNotice, currencyNoticeText } from "./currency-notices.mjs";
@@ -1596,6 +1597,18 @@ function App({ initialSnapshot }) {
                     </section>
                   ))}
                 </div>
+                <BudgetReview
+                  transactions={ledger.transactions}
+                  budgets={ledger.budgets}
+                  month={month}
+                  monthName={monthName}
+                  categories={expenseNames}
+                  fmt={fmt}
+                  onCategory={(name) => {
+                    jumpTransactions();
+                    setCategoryFilter(name);
+                  }}
+                />
                 <p className="helper">
                   Budgets apply to {monthName} only. Every expense counts toward
                   spending, even without a category budget.
@@ -1904,6 +1917,7 @@ function App({ initialSnapshot }) {
             key={modal.id}
             budget={budget}
             categoryNames={expenseNames}
+            suggested={suggestedBudget(ledger.transactions, month, ledger.currency)}
             previousBudget={
               ledger.budgets[
                 (() => {
@@ -2473,6 +2487,137 @@ function RecurringPanel({ rules, today, fmt, busy, onApply, onStop }) {
         })}
       </ul>
     </section>
+  );
+}
+const statusText = {
+  over: "Over target",
+  ahead: "Ahead of pace",
+  "on-track": "On track",
+  "no-target": "No target",
+};
+function BudgetReview({ transactions, budgets, month, monthName, categories, fmt, onCategory }) {
+  const now = today();
+  const { pace, rows } = budgetMonth(transactions, budgets[month] || {}, month, categories, now);
+  const history = budgetHistory(transactions, budgets, month, now);
+  return (
+    <div className="budget-review">
+      <section className="panel compare-panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Target vs actual</h2>
+            <p>
+              {pace
+                ? `Day ${pace.day} of ${pace.days}: ${Math.round(pace.share * 100)}% of ${monthName} has passed.`
+                : `How ${monthName} went against each target.`}
+            </p>
+          </div>
+        </div>
+        {rows.length ? (
+          <table className="compare-table budget-table">
+            <caption className="sr-only">Target and actual spending by category for {monthName}</caption>
+            <thead>
+              <tr>
+                <th scope="col">Category</th>
+                <th scope="col">Actual</th>
+                <th scope="col">Left</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.category}>
+                  <th scope="row">
+                    <button
+                      className="compare-category"
+                      onClick={() => onCategory(r.category)}
+                      aria-label={`${r.category}: show ${monthName} transactions`}
+                    >
+                      <CategoryIcon category={r.category} />
+                      <span>
+                        {r.category}
+                        <span className={`budget-status ${r.status}`}>{statusText[r.status]}</span>
+                      </span>
+                    </button>
+                  </th>
+                  <td>
+                    {fmt(r.actual)}
+                    <span className="budget-of">
+                      {r.target ? `${r.percent}% of ${fmt(r.target)}` : "No target"}
+                    </span>
+                  </td>
+                  <td className={r.target && r.difference < 0 ? "negative" : undefined}>
+                    {r.target ? (r.difference < 0 ? `−${fmt(-r.difference)}` : fmt(r.difference)) : "—"}
+                    {r.target && r.difference < 0 ? <span className="budget-of">over</span> : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <div className="small-empty">
+            <Inbox aria-hidden="true" size={28} />
+            <p>No targets or spending for {monthName} yet.</p>
+          </div>
+        )}
+      </section>
+      <section className="panel compare-panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Last 6 months</h2>
+            <p>Months on target and the total left or over, counting finished months only.</p>
+          </div>
+        </div>
+        {history.rows.length ? (
+          <table className="compare-table budget-table">
+            <caption className="sr-only">Targets met by category over the 6 months ending {monthName}</caption>
+            <thead>
+              <tr>
+                <th scope="col">Category</th>
+                <th scope="col">On target</th>
+                <th scope="col">Left</th>
+              </tr>
+            </thead>
+            <tbody>
+              {history.rows.map((r) => (
+                <tr key={r.category}>
+                  <th scope="row">
+                    <span className="compare-category">
+                      <CategoryIcon category={r.category} />
+                      <span>
+                        {r.category}
+                        <span className="month-dots">
+                          {r.cells.map((c) => (
+                            <i
+                              key={c.month}
+                              className={`${c.status}${c.finished ? "" : " partial"}`}
+                              title={`${monthLabel(c.month, "short")}: ${c.target ? `${fmt(c.actual)} of ${fmt(c.target)}` : "no target"}`}
+                            />
+                          ))}
+                        </span>
+                        <span className="sr-only">
+                          {r.cells
+                            .map((c) => `${monthLabel(c.month, "short")}: ${c.target ? `${fmt(c.actual)} of ${fmt(c.target)}` : "no target"}`)
+                            .join("; ")}
+                        </span>
+                      </span>
+                    </span>
+                  </th>
+                  <td>{r.months ? `${r.onTarget} of ${r.months}` : "—"}</td>
+                  <td className={r.net < 0 ? "negative" : undefined}>
+                    {r.months ? (r.net < 0 ? `−${fmt(-r.net)}` : fmt(r.net)) : "—"}
+                    {r.months && r.net < 0 ? <span className="budget-of">over</span> : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <div className="small-empty">
+            <Inbox aria-hidden="true" size={28} />
+            <p>Set budgets to see how each category does over time.</p>
+          </div>
+        )}
+      </section>
+    </div>
   );
 }
 function BudgetMeter({ category, limit, spent, fmt }) {
@@ -3567,6 +3712,12 @@ function TransactionModal({
     </Modal>
   );
 }
+const fillMissing = (values, fill) => ({
+  ...values,
+  ...Object.fromEntries(
+    Object.entries(fill).filter(([c]) => !String(values[c] ?? "").trim()),
+  ),
+});
 function BudgetModal({
   budget,
   currency,
@@ -3576,7 +3727,13 @@ function BudgetModal({
   onClose,
   categoryNames = expenseCategories,
   previousBudget = {},
+  suggested = {},
 }) {
+  const suggestions = Object.fromEntries(
+    Object.entries(suggested).filter(
+      ([c, amount]) => categoryNames.includes(c) && !budgetLimitError(amount, currency),
+    ),
+  );
   const [values, setValues] = useState(budget);
   const initial = useRef(budget),
     saveError = useRef(null),
@@ -3661,14 +3818,22 @@ function BudgetModal({
                 type="button"
                 className="secondary"
                 disabled={!Object.keys(previousBudget).length}
-                onClick={() => setValues({ ...previousBudget, ...values })}
+                onClick={() => setValues(fillMissing(values, previousBudget))}
               >
                 Copy last month
               </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={!Object.keys(suggestions).length}
+                onClick={() => setValues(fillMissing(values, suggestions))}
+              >
+                Use my average
+              </button>
               <span className="helper">
-                {Object.keys(previousBudget).length
-                  ? "Fills missing categories; existing limits stay unchanged."
-                  : "No budget was set last month."}
+                {Object.keys(previousBudget).length || Object.keys(suggestions).length
+                  ? "Both fill only categories without a limit. “Use my average” uses your spending over the last 3 months."
+                  : "No budget last month and no earlier spending to average yet."}
               </span>
             </div>
           )}
