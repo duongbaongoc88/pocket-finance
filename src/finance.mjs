@@ -466,37 +466,37 @@ export function withImportSource(transaction, original = transaction) {
 }
 const currentFingerprint = (t) => JSON.stringify(sourceFields(t));
 export const fingerprint = (t) => currentFingerprint(t.importSource || t);
-// A bank reference identifies the row even when one import mapped no
-// description column.
-const referenceKey = (s) =>
-  s.reference &&
-  JSON.stringify(["reference", s.reference, s.date, s.amount, s.type]);
-export const duplicateKeys = (t) => [
+// A bank reference matches an undescribed row (an import that mapped no
+// description column) to a described one, but never two described rows.
+const referenceKeys = (t, lookup) =>
+  [sourceFields(t.importSource || t), sourceFields(t)].map(
+    (s) =>
+      s.reference &&
+      JSON.stringify([!s.description !== lookup, s.reference, s.date, s.amount, s.type]),
+  );
+const keysFor = (t, lookup) => [
   ...new Set(
-    [
-      fingerprint(t),
-      currentFingerprint(t),
-      referenceKey(sourceFields(t.importSource || t)),
-      referenceKey(sourceFields(t)),
-    ].filter(Boolean),
+    [fingerprint(t), currentFingerprint(t), ...referenceKeys(t, lookup)].filter(Boolean),
   ),
 ];
+export const duplicateKeys = (t) => keysFor(t, false);
+// Look these up in a set built from duplicateKeys.
+export const matchKeys = (t) => keysFor(t, true);
 export function sameImportedTransaction(a, b) {
   const keys = new Set(duplicateKeys(a));
-  return duplicateKeys(b).some((key) => keys.has(key));
+  return matchKeys(b).some((key) => keys.has(key));
 }
 export function deduplicate(incoming, existing) {
   const seen = new Set(existing.flatMap(duplicateKeys));
   let skipped = 0;
   const duplicates = [];
   const added = incoming.filter((t) => {
-    const keys = duplicateKeys(t);
-    if (keys.some((key) => seen.has(key))) {
+    if (matchKeys(t).some((key) => seen.has(key))) {
       skipped++;
       duplicates.push(t);
       return false;
     }
-    keys.forEach((key) => seen.add(key));
+    duplicateKeys(t).forEach((key) => seen.add(key));
     return true;
   });
   return { added, skipped, duplicates };

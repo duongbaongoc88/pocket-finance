@@ -74,3 +74,15 @@ test("repeat imports match on bank reference without descriptions", async () => 
   assert.equal(deduplicate([{ ...again, reference: "TX-2" }], [first]).skipped, 0);
   assert.equal(deduplicate([{ ...again, reference: undefined }], [{ ...first, reference: undefined }]).skipped, 0);
 });
+
+test("described charges sharing a reference stay distinct", async () => {
+  const { deduplicate, withImportSource } = await import("./finance.mjs");
+  const { restoreDeletedTransaction } = await import("./ledger-actions.mjs");
+  const coffee = { id: "a", date: "2026-12-01", type: "expense", amount: 50000, description: "Coffee", category: "Food & drinks", reference: "POS" };
+  assert.equal(deduplicate([{ ...coffee, id: "b", description: "Parking" }], [coffee]).skipped, 0);
+  assert.equal(deduplicate([coffee], [{ ...coffee, id: "b", description: "" }]).skipped, 1);
+  const deleted = withImportSource({ ...coffee, description: "", category: "Other" });
+  const reimported = withImportSource({ ...deleted, id: "c", category: "Transport" });
+  const ledger = { version: 1, currency: "VND", transactions: [reimported], budgets: {} };
+  assert.equal(restoreDeletedTransaction(ledger, deleted, new Set()).transactions.length, 1);
+});
