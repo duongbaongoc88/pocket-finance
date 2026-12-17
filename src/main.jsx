@@ -29,6 +29,7 @@ import {
   Briefcase,
   Laptop,
   Gift,
+  Landmark,
   Trash2,
   Pencil,
   ShieldCheck,
@@ -65,6 +66,7 @@ import {
   categoriesForType,
   parseEntryAmount,
   formatAmountInput,
+  transactionTitle,
   entryAmountError,
   hasLeadingPlus,
   budgetLimitMax,
@@ -125,6 +127,7 @@ const categoryIcons = {
   Shopping: ShoppingBag,
   Transport: Car,
   "Home & bills": House,
+  "Loan payment": Landmark,
   Entertainment: Clapperboard,
   Health: Heart,
   Travel: Plane,
@@ -765,9 +768,9 @@ function App({ initialSnapshot }) {
       const epoch = ledgerEpoch(saved, mode),
         when = new Date(items[0].date + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
       const text = skip
-        ? `Skipped “${first?.description}” for ${when}`
+        ? `Skipped “${transactionTitle(first)}” for ${when}`
         : items.length === 1
-          ? `Added “${first?.description}” for ${when}`
+          ? `Added “${transactionTitle(first)}” for ${when}`
           : `Added ${items.length} recurring transactions`;
       notify(text, false, {
         label: "Undo",
@@ -790,7 +793,7 @@ function App({ initialSnapshot }) {
       const saved = await mutateLatestLedger(mode, (latest) => removeRecurring(latest, rule));
       if (!saved) return;
       const epoch = ledgerEpoch(saved, mode);
-      notify(`Stopped “${rule.description}”. Past transactions are kept.`, false, {
+      notify(`Stopped “${transactionTitle(rule)}”. Past transactions are kept.`, false, {
         label: "Undo",
         run: async () => {
           const undone = await mutateLatestLedger(
@@ -798,7 +801,7 @@ function App({ initialSnapshot }) {
             (latest) => restoreRecurring(latest, rule, index),
             epoch,
           );
-          if (undone) notify(`“${rule.description}” repeats again`);
+          if (undone) notify(`“${transactionTitle(rule)}” repeats again`);
           return Boolean(undone);
         },
       }, saved);
@@ -850,7 +853,7 @@ function App({ initialSnapshot }) {
       setModal(null);
       notify("Transaction deleted", false, {
         label: "Undo",
-        text: `Deleted “${deleted.description}”`,
+        text: `Deleted “${transactionTitle(deleted)}”`,
         run: async () => {
           let restored = false;
           if (
@@ -2300,7 +2303,7 @@ function TransactionList({ list, fmt, onEdit, full = false }) {
                 <span className="sr-only">Edit </span>
                 <CategoryIcon category={t.category} />
                 <span>
-                  <strong>{t.description}</strong>
+                  <strong>{transactionTitle(t)}</strong>
                   <small>
                     <span className="mobile-date">{new Date(t.date + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" })} · </span>
                     {t.type === "income" ? "Income" : "Expense"}
@@ -2422,7 +2425,7 @@ function RecurringPanel({ rules, today, fmt, busy, onApply, onStop }) {
               <span className="recurring-name">
                 <CategoryIcon category={r.category} />
                 <span>
-                  <strong>{r.description}</strong>
+                  <strong>{transactionTitle(r)}</strong>
                   <span>
                     {frequencies[r.frequency]} ·{" "}
                     {r.next === null
@@ -2443,7 +2446,7 @@ function RecurringPanel({ rules, today, fmt, busy, onApply, onStop }) {
                     <button
                       className="primary"
                       disabled={busy}
-                      aria-label={`Add ${r.description} for ${label(r.next)}`}
+                      aria-label={`Add ${transactionTitle(r)} for ${label(r.next)}`}
                       onClick={() => onApply(item)}
                     >
                       Add
@@ -2451,7 +2454,7 @@ function RecurringPanel({ rules, today, fmt, busy, onApply, onStop }) {
                     <button
                       className="secondary"
                       disabled={busy}
-                      aria-label={`Skip ${r.description} for ${label(r.next)}`}
+                      aria-label={`Skip ${transactionTitle(r)} for ${label(r.next)}`}
                       onClick={() => onApply(item, true)}
                     >
                       Skip
@@ -2461,7 +2464,7 @@ function RecurringPanel({ rules, today, fmt, busy, onApply, onStop }) {
                 <button
                   className="icon-button"
                   disabled={busy}
-                  aria-label={`Stop repeating ${r.description}`}
+                  aria-label={`Stop repeating ${transactionTitle(r)}`}
                   title="Stop repeating"
                   onClick={() => onStop(r)}
                 >
@@ -3262,7 +3265,6 @@ function TransactionModal({
       Math.abs(amount * 100 - Math.round(amount * 100)) > 0.00001
     )
       errors.amount = "Use no more than two decimal places.";
-    if (!form.description.trim()) errors.description = "Enter a description.";
     if (!categoryAvailable)
       errors.category =
         "This category is no longer available. Choose another category; your draft is kept.";
@@ -3440,14 +3442,13 @@ function TransactionModal({
               <p className="alert transaction-save-feedback">{saveNotice.text}</p>
             )}
             <label className="field">
-              Description
+              Description <span className="optional">optional</span>
               <input
                 placeholder={
                   form.type === "income"
                     ? "e.g. Monthly salary"
                     : "e.g. Coffee with a friend"
                 }
-                required
                 maxLength="120"
                 value={form.description}
                 aria-invalid={!!error.description}

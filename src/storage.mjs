@@ -278,6 +278,7 @@ function mergeLedger(base, next, latest) {
     budgets,
     categories: names,
     categoryTypes,
+    categoryDefaults: 2,
     ...(rules.size || [base, next, latest].some((l) => l.recurring)
       ? { recurring: [...rules.values()] }
       : {}),

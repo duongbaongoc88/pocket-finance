@@ -1,6 +1,7 @@
 import {
   categoryList,
   duplicateKeys,
+  matchKeys,
   sameImportedTransaction,
   categoriesForType,
 } from "./finance.mjs";
@@ -16,7 +17,11 @@ export function restoreDeletedTransaction(
     ledger.transactions.some(
       (t) =>
         t.id === deleted.id ||
-        (!originalIds.has(t.id) && sameImportedTransaction(t, deleted)),
+        (!originalIds.has(t.id) &&
+          sameImportedTransaction(t, deleted) &&
+          (deleted.description ||
+            (deleted.importSource && t.importSource) ||
+            t.category === deleted.category)),
     )
   )
     return ledger;
@@ -103,12 +108,13 @@ export function replaceReviewedTransaction(ledger, reviewed, replacement) {
 export function appendImport(ledger, imported, duplicateOverrides = new Set()) {
   const seen = new Set(ledger.transactions.flatMap(duplicateKeys));
   for (const t of imported) {
-    const keys = duplicateKeys(t);
-    if (keys.some((key) => seen.has(key)) && !duplicateOverrides.has(t.id))
+    // Mirror the preview (deduplicate): kept duplicates are not compared against.
+    if (duplicateOverrides.has(t.id)) continue;
+    if (matchKeys(t).some((key) => seen.has(key)))
       throw new Error(
         "A matching transaction was added in another tab. Review the duplicate rows before importing; nothing was imported.",
       );
-    keys.forEach((key) => seen.add(key));
+    duplicateKeys(t).forEach((key) => seen.add(key));
   }
   return { ...ledger, transactions: [...ledger.transactions, ...imported] };
 }

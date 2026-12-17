@@ -5,6 +5,7 @@ export const categories = [
   "Shopping",
   "Transport",
   "Home & bills",
+  "Loan payment",
   "Entertainment",
   "Health",
   "Travel",
@@ -14,7 +15,11 @@ export const categories = [
   "Freelance",
   "Gifts",
 ];
-export const expenseCategories = categories.slice(0, 9);
+export const expenseCategories = categories.filter(
+  (c) => !["Salary", "Freelance", "Gifts"].includes(c),
+);
+// Descriptions are optional; lists and notices fall back to the category.
+export const transactionTitle = (t) => t?.description || t?.category || "";
 export const categoryList = (ledger) => ledger.categories || categories;
 export const categoryType = (ledger, name) =>
   ledger.categoryTypes?.[name] ||
@@ -397,7 +402,6 @@ export function mapRows(
     }
     if (
       !date ||
-      !description ||
       amount === null ||
       !amount ||
       !Number.isFinite(amount)
@@ -406,11 +410,9 @@ export function mapRows(
         row: index + headerRow + 1,
         reason: !date
           ? "Invalid date"
-          : !description
-            ? "Missing description"
-            : amount === null
-              ? formatHint
-              : "Invalid or zero amount",
+          : amount === null
+            ? formatHint
+            : "Invalid or zero amount",
       });
       continue;
     }
@@ -464,28 +466,52 @@ export function withImportSource(transaction, original = transaction) {
 }
 const currentFingerprint = (t) => JSON.stringify(sourceFields(t));
 export const fingerprint = (t) => currentFingerprint(t.importSource || t);
-export const duplicateKeys = (t) => [
-  ...new Set([fingerprint(t), currentFingerprint(t)]),
+// A bank reference matches an undescribed row (an import that mapped no
+// description column) to a described one, but never two described rows.
+const referenceKeys = (t, lookup) =>
+  [sourceFields(t.importSource || t), sourceFields(t)].map(
+    (s) =>
+      s.reference &&
+      JSON.stringify([!s.description !== lookup, s.reference, s.date, s.amount, s.type]),
+  );
+const keysFor = (t, lookup) => [
+  ...new Set(
+    [fingerprint(t), currentFingerprint(t), ...referenceKeys(t, lookup)].filter(Boolean),
+  ),
 ];
+export const duplicateKeys = (t) => keysFor(t, false);
+// Look these up in a set built from duplicateKeys.
+export const matchKeys = (t) => keysFor(t, true);
 export function sameImportedTransaction(a, b) {
   const keys = new Set(duplicateKeys(a));
-  return duplicateKeys(b).some((key) => keys.has(key));
+  return matchKeys(b).some((key) => keys.has(key));
 }
 export function deduplicate(incoming, existing) {
   const seen = new Set(existing.flatMap(duplicateKeys));
   let skipped = 0;
   const duplicates = [];
   const added = incoming.filter((t) => {
-    const keys = duplicateKeys(t);
-    if (keys.some((key) => seen.has(key))) {
+    if (matchKeys(t).some((key) => seen.has(key))) {
       skipped++;
       duplicates.push(t);
       return false;
     }
-    keys.forEach((key) => seen.add(key));
+    duplicateKeys(t).forEach((key) => seen.add(key));
     return true;
   });
   return { added, skipped, duplicates };
+}
+// Saved category lists predate later defaults; offer each new default once so
+// a user who deletes it afterwards does not see it come back.
+const CATEGORY_DEFAULTS = 2;
+function withNewDefaults(names) {
+  const result = [...names];
+  const lower = new Set(result.map((c) => c.toLowerCase()));
+  if (!lower.has("loan payment") && result.length < 100) {
+    const after = result.indexOf("Home & bills");
+    result.splice(after >= 0 ? after + 1 : result.indexOf("Other"), 0, "Loan payment");
+  }
+  return result;
 }
 export function validateLedger(value) {
   if (
@@ -499,7 +525,7 @@ export function validateLedger(value) {
     Array.isArray(value.budgets)
   )
     throw new Error("This is not a valid Pocket backup.");
-  const names =
+  let names =
     value.categories === undefined ? [...categories] : value.categories;
   if (
     !Array.isArray(names) ||
@@ -516,6 +542,8 @@ export function validateLedger(value) {
     new Set(names.map((c) => c.toLowerCase())).size !== names.length
   )
     throw new Error("The backup contains invalid categories.");
+  if (value.categories !== undefined && value.categoryDefaults !== CATEGORY_DEFAULTS)
+    names = withNewDefaults(names);
   const ids = new Set();
   const categoryTypes = {};
   for (const [name, type] of Object.entries(value.categoryTypes || {})) {
@@ -535,7 +563,6 @@ export function validateLedger(value) {
       t.amount <= 0 ||
       t.amount > 1e15 ||
       typeof t.description !== "string" ||
-      !t.description.trim() ||
       t.description.length > 120 ||
       !names.includes(t.category) ||
       (t.reference !== undefined &&
@@ -555,7 +582,6 @@ export function validateLedger(value) {
         s.reference.length > 200 ||
         validDate(s.date) !== s.date ||
         typeof s.description !== "string" ||
-        !s.description.trim() ||
         s.description.length > 120 ||
         typeof s.amount !== "number" ||
         !Number.isFinite(s.amount) ||
@@ -607,7 +633,6 @@ export function validateLedger(value) {
       r.amount <= 0 ||
       r.amount > 1e15 ||
       typeof r.description !== "string" ||
-      !r.description.trim() ||
       r.description.length > 120 ||
       !names.includes(r.category) ||
       (r.note !== undefined &&
@@ -655,7 +680,9 @@ export function validateLedger(value) {
     currency: value.currency,
     transactions,
     budgets,
-    ...(value.categories ? { categories: [...names] } : {}),
+    ...(value.categories
+      ? { categories: [...names], categoryDefaults: CATEGORY_DEFAULTS }
+      : {}),
     ...(value.categoryTypes ? { categoryTypes } : {}),
     ...(value.recurring !== undefined ? { recurring } : {}),
   };
