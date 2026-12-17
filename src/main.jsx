@@ -3712,6 +3712,12 @@ function TransactionModal({
     </Modal>
   );
 }
+const fillMissing = (values, fill) => ({
+  ...values,
+  ...Object.fromEntries(
+    Object.entries(fill).filter(([c]) => !String(values[c] ?? "").trim()),
+  ),
+});
 function BudgetModal({
   budget,
   currency,
@@ -3812,7 +3818,7 @@ function BudgetModal({
                 type="button"
                 className="secondary"
                 disabled={!Object.keys(previousBudget).length}
-                onClick={() => setValues({ ...previousBudget, ...values })}
+                onClick={() => setValues(fillMissing(values, previousBudget))}
               >
                 Copy last month
               </button>
@@ -3820,7 +3826,7 @@ function BudgetModal({
                 type="button"
                 className="secondary"
                 disabled={!Object.keys(suggestions).length}
-                onClick={() => setValues({ ...suggestions, ...values })}
+                onClick={() => setValues(fillMissing(values, suggestions))}
               >
                 Use my average
               </button>
