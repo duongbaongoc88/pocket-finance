@@ -2544,7 +2544,7 @@ function BudgetReview({ transactions, budgets, month, monthName, categories, fmt
                       {r.target ? `${r.percent}% of ${fmt(r.target)}` : "No target"}
                     </span>
                   </td>
-                  <td className={r.difference < 0 ? "negative" : undefined}>
+                  <td className={r.target && r.difference < 0 ? "negative" : undefined}>
                     {r.target ? (r.difference < 0 ? `−${fmt(-r.difference)}` : fmt(r.difference)) : "—"}
                     {r.target && r.difference < 0 ? <span className="budget-of">over</span> : null}
                   </td>
