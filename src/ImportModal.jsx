@@ -7,6 +7,7 @@ import {
   mapRows,
   deduplicate,
   money,
+  transactionTitle,
 } from "./finance.mjs";
 import { importCurrencies, dateWarnings, dateOrderError } from "./csv.mjs";
 
@@ -105,7 +106,6 @@ export default function CSVImportModal({
   useLayoutEffect(keepFocusedControlVisible);
   const fieldsReady =
     mapping.date &&
-    mapping.description &&
     (mapping.amount || mapping.debit || mapping.credit);
   const dates = dateWarnings(source, mapping),
     dateConflict = dateOrderError(dates, dateOrder),
@@ -176,7 +176,7 @@ export default function CSVImportModal({
       .filter((t) => t.type === "expense")
       .reduce((a, t) => a + t.amount, 0);
   const summary = [
-    !fieldsReady && "Missing required columns: map date, description, and amount or debit and credit.",
+    !fieldsReady && "Missing required columns: map date, and amount or debit and credit.",
     dateConflict && "Date order conflicts with this file; change it before importing.",
     mismatched.length > 0 && `Import blocked: ${mismatched.join(", ")} does not match this ${currency} ledger. No conversion is performed.`,
     `${incoming.length} ready. ${skipDuplicates ? result.valid.length - incoming.length : 0} skipped.`,
@@ -423,7 +423,7 @@ export default function CSVImportModal({
           </h3>
           {!fieldsReady && (
             <div className="alert error">
-              Missing required columns: map date, description, and amount (or
+              Missing required columns: map date and amount (or
               debit/credit) below. If your file does not contain these columns,
               choose another file.
             </div>
@@ -436,7 +436,7 @@ export default function CSVImportModal({
           <div className="form-grid">
             {[
               ["date", "Date *"],
-              ["description", "Description *"],
+              ["description", "Description (optional)"],
               ["amount", "Signed amount"],
               ["debit", "Debit / money out"],
               ["credit", "Credit / money in"],
@@ -674,7 +674,7 @@ export default function CSVImportModal({
                           {t.date}
                         </span>
                         <div>
-                          <strong>{t.description}</strong>
+                          <strong>{transactionTitle(t)}</strong>
                           <small>
                             {t.category}
                             {t.reference ? " · Ref " + t.reference : ""}
