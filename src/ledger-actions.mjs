@@ -108,7 +108,9 @@ export function replaceReviewedTransaction(ledger, reviewed, replacement) {
 export function appendImport(ledger, imported, duplicateOverrides = new Set()) {
   const seen = new Set(ledger.transactions.flatMap(duplicateKeys));
   for (const t of imported) {
-    if (matchKeys(t).some((key) => seen.has(key)) && !duplicateOverrides.has(t.id))
+    // Mirror the preview (deduplicate): kept duplicates are not compared against.
+    if (duplicateOverrides.has(t.id)) continue;
+    if (matchKeys(t).some((key) => seen.has(key)))
       throw new Error(
         "A matching transaction was added in another tab. Review the duplicate rows before importing; nothing was imported.",
       );

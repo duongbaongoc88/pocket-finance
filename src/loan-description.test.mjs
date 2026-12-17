@@ -86,3 +86,15 @@ test("described charges sharing a reference stay distinct", async () => {
   const ledger = { version: 1, currency: "VND", transactions: [reimported], budgets: {} };
   assert.equal(restoreDeletedTransaction(ledger, deleted, new Set()).transactions.length, 1);
 });
+
+test("a kept duplicate does not block a row the preview marked ready", async () => {
+  const { deduplicate } = await import("./finance.mjs");
+  const { appendImport } = await import("./ledger-actions.mjs");
+  const existing = { id: "a", date: "2026-12-01", type: "expense", amount: 50000, description: "Coffee", category: "Food & drinks", reference: "POS" };
+  const kept = { ...existing, id: "b", description: "" };
+  const ready = { ...existing, id: "c", description: "Parking" };
+  const preview = deduplicate([kept, ready], [existing]);
+  assert.deepEqual(preview.duplicates.map((t) => t.id), ["b"]);
+  const ledger = { version: 1, currency: "VND", transactions: [existing], budgets: {} };
+  assert.equal(appendImport(ledger, [kept, ready], new Set(["b"])).transactions.length, 3);
+});
