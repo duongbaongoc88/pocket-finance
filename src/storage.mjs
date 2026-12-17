@@ -5,6 +5,7 @@ import {
   validateLedger,
   categoryList,
 } from "./finance.mjs";
+import { validateSavingsPlan } from "./savings.mjs";
 export const STORAGE = "pocket-finance-v1";
 const modes = ["personal", "demo"];
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -190,6 +191,13 @@ function salvageLedger(value) {
       }
     }
   } else if (value?.recurring !== undefined) skipped++;
+  if (value?.savingsPlan !== undefined) {
+    try {
+      ledger.savingsPlan = validateSavingsPlan(value.savingsPlan);
+    } catch {
+      skipped++;
+    }
+  }
   return { ledger, skipped };
 }
 function conflict() {
@@ -220,6 +228,7 @@ function mergeRecords(base, next, latest) {
 function mergeLedger(base, next, latest) {
   const records = mergeRecords(base.transactions, next.transactions, latest.transactions);
   const rules = mergeRecords(base.recurring || [], next.recurring || [], latest.recurring || []);
+  const savingsPlan = mergeValue(base.savingsPlan, next.savingsPlan, latest.savingsPlan);
   const budgets = structuredClone(latest.budgets);
   for (const month of new Set([
     ...Object.keys(base.budgets),
@@ -278,6 +287,7 @@ function mergeLedger(base, next, latest) {
     budgets,
     categories: names,
     categoryTypes,
+    ...(savingsPlan !== undefined ? { savingsPlan } : {}),
     ...(rules.size || [base, next, latest].some((l) => l.recurring)
       ? { recurring: [...rules.values()] }
       : {}),

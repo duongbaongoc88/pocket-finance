@@ -1,4 +1,5 @@
 import Papa from "papaparse";
+import { validateSavingsPlan } from "./savings.mjs";
 
 export const categories = [
   "Food & drinks",
@@ -658,6 +659,9 @@ export function validateLedger(value) {
     ...(value.categories ? { categories: [...names] } : {}),
     ...(value.categoryTypes ? { categoryTypes } : {}),
     ...(value.recurring !== undefined ? { recurring } : {}),
+    ...(value.savingsPlan !== undefined
+      ? { savingsPlan: validateSavingsPlan(value.savingsPlan) }
+      : {}),
   };
 }
 export function demoLedger() {
