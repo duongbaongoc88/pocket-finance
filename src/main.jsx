@@ -42,6 +42,7 @@ import {
   ChartLine,
   CircleHelp,
   Repeat,
+  PiggyBank,
 } from "lucide-react";
 import {
   categories,
@@ -107,6 +108,13 @@ import {
   removeRecurring,
   restoreRecurring,
 } from "./recurring.mjs";
+import {
+  MAX_FUNDS,
+  defaultSavingsPlan,
+  savingsPlanOf,
+  savingsPlanErrors,
+  savingsSummary,
+} from "./savings.mjs";
 import CSVImportModal from "./ImportModal.jsx";
 import LiveMessage from "./LiveMessage.jsx";
 import { queueCurrencyNotice, currencyNoticeText } from "./currency-notices.mjs";
@@ -136,9 +144,10 @@ const categoryIcons = {
 };
 const navItems = [
   ["overview", "Overview", LayoutDashboard],
-  ["transactions", "Transactions", ArrowLeftRight],
+  ["transactions", "Transactions", ArrowLeftRight, "Activity"],
   ["budgets", "Budgets", ChartNoAxesCombined],
   ["trends", "Trends", ChartLine],
+  ["savings", "Savings", PiggyBank],
   ["settings", "Settings", Settings],
 ];
 function initialState(snapshot) {
@@ -1124,6 +1133,8 @@ function App({ initialSnapshot }) {
                         ? "Make room for what matters."
                         : page === "trends"
                           ? "See how things change."
+                        : page === "savings"
+                          ? "Give every saving a purpose."
                         : "Make yourself at home."}
                 </h1>
                 <p>
@@ -1135,6 +1146,8 @@ function App({ initialSnapshot }) {
                         ? "A little intention today. More possibilities tomorrow."
                         : page === "trends"
                           ? "Your months side by side, so patterns are easier to spot."
+                        : page === "savings"
+                          ? "Split what you save into funds, such as emergencies, investing and travel."
                         : "Your preferences, your data, your peace of mind."}
                 </p>
               </div>
@@ -1524,6 +1537,17 @@ function App({ initialSnapshot }) {
                 }}
               />
             )}
+            {page === "savings" && (
+              <Savings
+                transactions={ledger.transactions}
+                month={month}
+                monthName={monthName}
+                plan={savingsPlanOf(ledger)}
+                currency={ledger.currency}
+                fmt={fmt}
+                onEdit={() => setModal({ type: "savings" })}
+              />
+            )}
             {page === "budgets" && (
               <>
                 <section
@@ -1870,7 +1894,7 @@ function App({ initialSnapshot }) {
           )}
         </section>
         <nav className="mobile-nav" aria-label="Mobile navigation">
-          {navItems.map(([key, label, Icon]) => (
+          {navItems.map(([key, label, Icon, short]) => (
             <button
               key={key}
               className={page === key ? "active" : ""}
@@ -1878,7 +1902,8 @@ function App({ initialSnapshot }) {
               aria-current={page === key ? "page" : undefined}
             >
               <Icon aria-hidden="true" size={21} />
-              <span>{label}</span>
+              <span className={short ? "nav-label-long" : undefined}>{label}</span>
+              {short && <span className="nav-label-short">{short}</span>}
             </button>
           ))}
         </nav>
@@ -1931,6 +1956,21 @@ function App({ initialSnapshot }) {
                   "Monthly budgets saved",
                 )
               )
+                setModal(null);
+            }}
+          />
+        )}
+        {modal?.type === "savings" && (
+          <SavingsPlanModal
+            key={modal.id}
+            plan={savingsPlanOf(ledger)}
+            onClose={() => setModal(null)}
+            onSave={async (next, original) => {
+              if (JSON.stringify(savingsPlanOf(ledger)) !== JSON.stringify(original)) {
+                notify("The savings plan changed in another tab. Reopen it before saving.", true);
+                return;
+              }
+              if (await update({ ...ledger, savingsPlan: next }, "Savings plan saved"))
                 setModal(null);
             }}
           />
@@ -3728,6 +3768,276 @@ function BudgetModal({
             Cancel
           </button>
           <button type="submit" className="primary">Save budgets</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+function Savings({ transactions, month, monthName, plan, currency, fmt, onEdit }) {
+  const s = savingsSummary(transactions, month, plan, currency);
+  const emergency = s.funds.find((f) => f.target !== undefined);
+  return (
+    <>
+      <section className="stats-grid savings-stats" aria-label="Savings summary">
+        <div className="stat-card balance-card">
+          <div className="stat-top">
+            <span>{s.thisMonth < 0 ? `Overspent in ${monthName}` : `Saved in ${monthName}`}</span>
+            <PiggyBank aria-hidden="true" size={19} />
+          </div>
+          <div className="stat-value">{fmt(Math.abs(s.thisMonth))}</div>
+          <div className="stat-foot">Money in minus money out</div>
+        </div>
+        <Stat
+          label="Saved so far"
+          value={s.soFar < 0 ? `−${fmt(-s.soFar)}` : fmt(s.soFar)}
+          icon={Wallet}
+          tone="green"
+          foot={`All months through ${monthName}`}
+        />
+        <Stat
+          label="Emergency target"
+          value={emergency ? fmt(emergency.target) : "—"}
+          icon={ShieldCheck}
+          tone="blue"
+          foot={
+            emergency
+              ? `${plan.emergencyMonths} months of average spending`
+              : "No emergency fund chosen"
+          }
+        />
+        <div className="stat-card savings-edit-card">
+          <div className="stat-top">
+            <span>Your split</span>
+          </div>
+          <p className="savings-split-text">
+            {plan.funds.map((f) => `${f.name} ${f.percent}%`).join(" · ")}
+          </p>
+          <button className="secondary" onClick={onEdit}>
+            <Pencil aria-hidden="true" size={15} /> Edit plan
+          </button>
+        </div>
+      </section>
+      {s.thisMonth <= 0 && (
+        <p className="alert savings-note">
+          {s.thisMonth < 0
+            ? `You spent more than you earned in ${monthName}, so there is nothing to split this month.`
+            : `No savings recorded for ${monthName} yet. Add income and expenses to see your split.`}
+        </p>
+      )}
+      <div className="budget-cards savings-cards">
+        {s.funds.map((f) => {
+          const progress = f.target ? Math.min((f.soFar / f.target) * 100, 100) : 0;
+          return (
+            <section className="panel budget-category savings-fund" key={f.id}>
+              <div className="budget-label">
+                <h2>{f.name}</h2>
+                <span className="money-amount">{f.percent}%</span>
+              </div>
+              <dl className="savings-values">
+                <div>
+                  <dt>This month</dt>
+                  <dd className="money-amount">{fmt(f.thisMonth)}</dd>
+                </div>
+                <div>
+                  <dt>So far</dt>
+                  <dd className="money-amount">{fmt(f.soFar)}</dd>
+                </div>
+              </dl>
+              {f.target !== undefined &&
+                (f.target > 0 ? (
+                  <div className="savings-target">
+                    <div
+                      className="progress-track"
+                      role="progressbar"
+                      aria-label={`${f.name} progress toward target`}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.round(progress)}
+                    >
+                      <span style={{ width: `${progress}%` }} />
+                    </div>
+                    <p className="helper">
+                      {progress >= 100
+                        ? "Target reached. You could move this share to your other funds."
+                        : `${Math.round(progress)}% of ${fmt(f.target)} target`}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="helper">Record some expenses to set a target.</p>
+                ))}
+            </section>
+          );
+        })}
+      </div>
+      <p className="helper">
+        Amounts follow your current split; changing it recalculates every month.
+        This is a plan only: no money is moved between accounts. The suggested
+        split is a starting point, not financial advice.
+      </p>
+    </>
+  );
+}
+function SavingsPlanModal({ plan, onSave, onClose }) {
+  const toDraft = (p) => ({
+    ...p,
+    funds: p.funds.map((f) => ({ ...f, percent: String(f.percent) })),
+  });
+  const initial = useRef(plan),
+    [draft, setDraft] = useState(() => toDraft(plan)),
+    [showErrors, setShowErrors] = useState(false),
+    formRef = useRef(null);
+  const errors = savingsPlanErrors(draft),
+    visible = showErrors ? errors : {};
+  const total = draft.funds.reduce((sum, f) => sum + (Number(f.percent) || 0), 0);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(toDraft(initial.current));
+  const setFund = (i, change) =>
+    setDraft({ ...draft, funds: draft.funds.map((f, j) => (j === i ? { ...f, ...change } : f)) });
+  return (
+    <Modal title="Savings plan" onClose={onClose} dirty={dirty}>
+      <p className="modal-description">
+        Choose how to divide each month’s savings. Shares must add up to 100%.
+      </p>
+      <form
+        ref={formRef}
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (Object.keys(errors).length) {
+            setShowErrors(true);
+            const first = Object.keys(errors)[0];
+            requestAnimationFrame(() =>
+              formRef.current
+                ?.querySelector(first === "total" ? "#savings-total" : `[data-field="${first}"]`)
+                ?.focus(),
+            );
+            return;
+          }
+          onSave(
+            {
+              funds: draft.funds.map((f) => ({ id: f.id, name: f.name.trim(), percent: Number(f.percent) })),
+              emergencyFund: draft.emergencyFund,
+              emergencyMonths: draft.emergencyMonths,
+            },
+            initial.current,
+          );
+        }}
+      >
+        <div className="savings-plan-rows">
+          {draft.funds.map((f, i) => (
+            <fieldset className="savings-plan-row" key={f.id}>
+              <legend className="sr-only">Fund {i + 1}</legend>
+              <label className="field">
+                Fund name
+                <input
+                  data-field={`name-${i}`}
+                  maxLength="40"
+                  value={f.name}
+                  aria-invalid={!!visible[`name-${i}`]}
+                  aria-describedby={visible[`name-${i}`] ? `savings-name-error-${i}` : undefined}
+                  onChange={(e) => setFund(i, { name: e.target.value })}
+                />
+                {visible[`name-${i}`] && (
+                  <span id={`savings-name-error-${i}`} className="error-text">{visible[`name-${i}`]}</span>
+                )}
+              </label>
+              <label className="field savings-percent">
+                Share (%)
+                <input
+                  data-field={`percent-${i}`}
+                  inputMode="numeric"
+                  maxLength="5"
+                  value={f.percent}
+                  aria-invalid={!!visible[`percent-${i}`]}
+                  aria-describedby={visible[`percent-${i}`] ? `savings-percent-error-${i}` : undefined}
+                  onChange={(e) => setFund(i, { percent: e.target.value.trim() })}
+                />
+                {visible[`percent-${i}`] && (
+                  <span id={`savings-percent-error-${i}`} className="error-text">{visible[`percent-${i}`]}</span>
+                )}
+              </label>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={`Remove ${f.name.trim() || `fund ${i + 1}`}`}
+                disabled={draft.funds.length === 1}
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    funds: draft.funds.filter((_, j) => j !== i),
+                    emergencyFund: draft.emergencyFund === f.id ? null : draft.emergencyFund,
+                  })
+                }
+              >
+                <Trash2 aria-hidden="true" size={16} />
+              </button>
+            </fieldset>
+          ))}
+        </div>
+        <div className="savings-plan-actions">
+          <button
+            type="button"
+            className="secondary"
+            disabled={draft.funds.length >= MAX_FUNDS}
+            onClick={() =>
+              setDraft({
+                ...draft,
+                funds: [...draft.funds, { id: `fund-${crypto.randomUUID()}`, name: "", percent: "0" }],
+              })
+            }
+          >
+            <Plus aria-hidden="true" size={15} /> Add fund
+          </button>
+          <button type="button" className="text-button" onClick={() => setDraft(toDraft(defaultSavingsPlan()))}>
+            Use suggested split
+          </button>
+        </div>
+        <p
+          id="savings-total"
+          tabIndex={-1}
+          className={visible.total ? "error-text" : "helper"}
+          aria-live="polite"
+        >
+          {visible.total || `Total: ${total}%`}
+        </p>
+        <div className="savings-emergency">
+          <label className="field">
+            Emergency fund
+            <select
+              value={draft.emergencyFund ?? ""}
+              onChange={(e) => setDraft({ ...draft, emergencyFund: e.target.value || null })}
+            >
+              <option value="">None</option>
+              {draft.funds.map((f, i) => (
+                <option key={f.id} value={f.id}>{f.name.trim() || `Fund ${i + 1}`}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            Target
+            <select
+              value={draft.emergencyMonths}
+              disabled={!draft.emergencyFund}
+              onChange={(e) => setDraft({ ...draft, emergencyMonths: Number(e.target.value) })}
+            >
+              {[...new Set([3, 6, 9, 12, draft.emergencyMonths])].sort((a, b) => a - b).map((n) => (
+                <option key={n} value={n}>{n} months of spending</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="modal-actions">
+          <button
+            type="button"
+            className="secondary"
+            onClick={() =>
+              dirty
+                ? document.querySelector("dialog .modal-heading .icon-button")?.click()
+                : onClose()
+            }
+          >
+            Cancel
+          </button>
+          <button type="submit" className="primary">Save plan</button>
         </div>
       </form>
     </Modal>

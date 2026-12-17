@@ -3543,3 +3543,114 @@ textarea {
     flex: 1 1 100%;
   }
 }
+.savings-stats .savings-edit-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.savings-split-text {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  margin: 0;
+  flex: 1;
+}
+.savings-edit-card button {
+  align-self: flex-start;
+}
+.savings-note {
+  margin-bottom: 20px;
+}
+.savings-fund h2 {
+  font-size: 15px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.savings-values {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 16px 0 0;
+}
+.savings-values dt {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.savings-values dd {
+  margin: 3px 0 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.savings-target {
+  margin-top: 16px;
+}
+.savings-target .helper {
+  margin: 0;
+}
+.savings-cards + .helper {
+  margin-top: 20px;
+}
+.savings-plan-rows {
+  display: grid;
+  gap: 10px;
+}
+.savings-plan-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px auto;
+  gap: 10px;
+  align-items: start;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.savings-plan-row .icon-button {
+  margin-top: 24px;
+}
+.savings-plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin: 14px 0 6px;
+}
+.savings-emergency {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 12px;
+}
+@media (max-width: 760px) {
+  .mobile-nav {
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+  .mobile-nav button {
+    font-size: 11px;
+    min-width: 0;
+    padding-left: 2px;
+    padding-right: 2px;
+  }
+  .mobile-nav .nav-label-short {
+    display: none;
+  }
+  .mobile-nav button span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .savings-emergency {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 480px) {
+  .savings-plan-row {
+    grid-template-columns: minmax(0, 1fr) 64px auto;
+    gap: 8px;
+  }
+  .mobile-nav .nav-label-long {
+    display: none;
+  }
+  .mobile-nav .nav-label-short {
+    display: inline;
+  }
+}
