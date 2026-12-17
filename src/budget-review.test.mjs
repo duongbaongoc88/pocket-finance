@@ -55,4 +55,6 @@ test("suggested targets average tracked months and round up", () => {
   assert.deepEqual(suggestedBudget(transactions, "2026-10", "VND"), { "Food & drinks": 3000000 });
   assert.deepEqual(suggestedBudget([tx("2026-12-01", "Health", 10.2)], "2027-01", "USD"), { Health: 11 });
   assert.deepEqual(suggestedBudget([], "2026-12", "VND"), {});
+  const floats = [tx("2026-10-01", "Food & drinks", 10.1), tx("2026-11-01", "Food & drinks", 10.1), tx("2026-12-01", "Food & drinks", 9.8)];
+  assert.deepEqual(suggestedBudget(floats, "2027-01", "USD"), { "Food & drinks": 10 });
 });

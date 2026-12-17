@@ -96,7 +96,7 @@ export function suggestedBudget(transactions, month, currency, count = 3) {
   const step = currency === "VND" ? 1000 : 1;
   return Object.fromEntries(
     Object.entries(totals)
-      .map(([category, total]) => [category, Math.ceil(total / tracked.length / step) * step])
+      .map(([category, total]) => [category, Math.ceil(cents(total / tracked.length) / step) * step])
       .filter(([, amount]) => amount > 0),
   );
 }
