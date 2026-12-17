@@ -3945,11 +3945,11 @@ function SavingsPlanModal({ plan, onSave, onClose }) {
                 <input
                   data-field={`percent-${i}`}
                   inputMode="numeric"
-                  maxLength="3"
+                  maxLength="5"
                   value={f.percent}
                   aria-invalid={!!visible[`percent-${i}`]}
                   aria-describedby={visible[`percent-${i}`] ? `savings-percent-error-${i}` : undefined}
-                  onChange={(e) => setFund(i, { percent: e.target.value.replace(/\D/g, "") })}
+                  onChange={(e) => setFund(i, { percent: e.target.value.trim() })}
                 />
                 {visible[`percent-${i}`] && (
                   <span id={`savings-percent-error-${i}`} className="error-text">{visible[`percent-${i}`]}</span>
