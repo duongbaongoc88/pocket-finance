@@ -466,8 +466,20 @@ export function withImportSource(transaction, original = transaction) {
 }
 const currentFingerprint = (t) => JSON.stringify(sourceFields(t));
 export const fingerprint = (t) => currentFingerprint(t.importSource || t);
+// A bank reference identifies the row even when one import mapped no
+// description column.
+const referenceKey = (s) =>
+  s.reference &&
+  JSON.stringify(["reference", s.reference, s.date, s.amount, s.type]);
 export const duplicateKeys = (t) => [
-  ...new Set([fingerprint(t), currentFingerprint(t)]),
+  ...new Set(
+    [
+      fingerprint(t),
+      currentFingerprint(t),
+      referenceKey(sourceFields(t.importSource || t)),
+      referenceKey(sourceFields(t)),
+    ].filter(Boolean),
+  ),
 ];
 export function sameImportedTransaction(a, b) {
   const keys = new Set(duplicateKeys(a));
